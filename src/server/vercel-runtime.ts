@@ -40,72 +40,131 @@ export async function readJson<T = Record<string, unknown>>(req: Request, maxByt
   }
 }
 
+/** Detecta um Request web por duck-typing (funciona entre realms/runtimes). */
+function isWebRequest(value: unknown): value is Request {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<Request>;
+  return (
+    typeof candidate.url === "string" &&
+    typeof candidate.method === "string" &&
+    typeof candidate.text === "function" &&
+    !!candidate.headers &&
+    typeof candidate.headers.get === "function"
+  );
+}
+
+function redact(message: string): string {
+  return message
+    .replace(/(sk-[A-Za-z0-9_\-]{6})[A-Za-z0-9_\-]+/g, "$1…")
+    .replace(/(AIza[A-Za-z0-9_\-]{4})[A-Za-z0-9_\-]+/g, "$1…")
+    .replace(/(gsk_[A-Za-z0-9]{4})[A-Za-z0-9]+/g, "$1…")
+    .replace(/Bearer\s+[A-Za-z0-9._\-]+/gi, "Bearer …")
+    .slice(0, 320);
+}
+
+function errorFromUnknown(err: unknown): Response {
+  if (err instanceof ApiValidationError) {
+    return errorJson(err.message, 400, "BAD_REQUEST");
+  }
+  const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  console.error("[neuryx] handler error:", redact(message));
+  return errorJson(`Erro interno: ${redact(message)}`, 500, "INTERNAL");
+}
+
 async function readNodeBody(req: IncomingMessage & { body?: unknown }): Promise<Buffer | undefined> {
   const method = (req.method ?? "GET").toUpperCase();
   if (method === "GET" || method === "HEAD") return undefined;
 
-  // Alguns runtimes pre-parseiam o corpo; reaproveita quando existir.
   const pre = req.body;
   if (pre !== undefined && pre !== null) {
     if (Buffer.isBuffer(pre)) return pre;
     if (typeof pre === "string") return Buffer.from(pre, "utf8");
-    return Buffer.from(JSON.stringify(pre), "utf8");
+    if (typeof pre === "object") return Buffer.from(JSON.stringify(pre), "utf8");
   }
 
   const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  try {
+    for await (const chunk of req as AsyncIterable<Buffer | string>) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+  } catch {
+    return chunks.length > 0 ? Buffer.concat(chunks) : undefined;
   }
-  if (chunks.length === 0) return undefined;
-  return Buffer.concat(chunks);
+  return chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+}
+
+async function nodeToRequest(req: IncomingMessage & { body?: unknown }): Promise<Request> {
+  const host = req.headers.host ?? "localhost";
+  const rawUrl = req.url ?? "/";
+  const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : `http://${host}${rawUrl}`;
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (value === undefined) continue;
+    try {
+      headers.set(key, Array.isArray(value) ? value.join(", ") : String(value));
+    } catch {
+      /* header invalido: ignora */
+    }
+  }
+  const method = (req.method ?? "GET").toUpperCase();
+  const body = await readNodeBody(req);
+  return new Request(url, {
+    method,
+    headers,
+    body: body === undefined ? undefined : new Uint8Array(body),
+  });
+}
+
+async function sendNodeResponse(res: ServerResponse, response: Response): Promise<void> {
+  res.statusCode = response.status;
+  response.headers.forEach((value, key) => {
+    try {
+      res.setHeader(key, value);
+    } catch {
+      /* noop */
+    }
+  });
+  const buffer = Buffer.from(await response.arrayBuffer());
+  res.end(buffer);
 }
 
 /**
  * Adapta um handler web para os dois formatos de runtime:
+ * - Vercel fluido / testes / dev: (req: Request) => Response
  * - Vercel classico: (req: IncomingMessage, res: ServerResponse)
- * - Vercel fluid / testes / dev: (req: Request) => Response
+ * Sempre devolve JSON em caso de erro, com a mensagem real (sanitizada).
  */
 export function toUniversalHandler(handler: ApiHandler) {
   return async function universal(
     req: Request | IncomingMessage,
     res?: ServerResponse,
   ): Promise<Response | void> {
-    if (typeof Request !== "undefined" && req instanceof Request) {
-      return handler(req);
-    }
-
-    const nodeReq = req as IncomingMessage & { body?: unknown };
-    const host = nodeReq.headers.host ?? "localhost";
-    const url = new URL(nodeReq.url ?? "/", `http://${host}`);
-    const headers = new Headers();
-    for (const [key, value] of Object.entries(nodeReq.headers)) {
-      if (value === undefined) continue;
-      headers.set(key, Array.isArray(value) ? value.join(", ") : String(value));
+    if (isWebRequest(req)) {
+      try {
+        return await handler(req);
+      } catch (err) {
+        return errorFromUnknown(err);
+      }
     }
 
     let response: Response;
     try {
-      const body = await readNodeBody(nodeReq);
-      const request = new Request(url.toString(), {
-        method: nodeReq.method ?? "GET",
-        headers,
-        body: body === undefined ? undefined : new Uint8Array(body),
-      });
+      const request = await nodeToRequest(req as IncomingMessage & { body?: unknown });
       response = await handler(request);
     } catch (err) {
-      if (err instanceof ApiValidationError) {
-        response = errorJson(err.message, 400, "BAD_REQUEST");
-      } else {
-        console.error("[neuryx] erro nao tratado no handler:", err instanceof Error ? err.message : err);
-        response = errorJson("Erro interno no servidor.", 500, "INTERNAL");
-      }
+      response = errorFromUnknown(err);
     }
 
     if (!res) return response;
-    res.statusCode = response.status;
-    response.headers.forEach((value, key) => res.setHeader(key, value));
-    const buffer = Buffer.from(await response.arrayBuffer());
-    res.end(buffer);
+    try {
+      await sendNodeResponse(res, response);
+    } catch (err) {
+      console.error("[neuryx] falha ao escrever resposta:", err instanceof Error ? err.message : err);
+      if (!res.writableEnded) {
+        res.statusCode = 500;
+        res.end(JSON.stringify({ error: "Erro interno ao escrever a resposta.", code: "INTERNAL" }));
+      }
+    }
   };
 }
 

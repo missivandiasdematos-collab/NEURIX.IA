@@ -179,3 +179,63 @@ test("probe exige autorizacao quando o gate esta ligado", async () => {
   delete process.env.ACCESS_SECRET;
   delete process.env.PRIVATE_ACCESS_CODE_HASHES;
 });
+
+// ===== Caminho Node (req/res) da Vercel classica, via export default =====
+import authDefault from "../api/auth";
+import { Readable } from "node:stream";
+import type { IncomingMessage, ServerResponse } from "node:http";
+
+function nodeReq(method: string, url: string, bodyObj?: unknown): IncomingMessage {
+  const body = bodyObj === undefined ? null : Buffer.from(JSON.stringify(bodyObj));
+  const stream = Readable.from(body ? [body] : []) as unknown as IncomingMessage & {
+    method: string; url: string; headers: Record<string, string>;
+  };
+  stream.method = method;
+  stream.url = url;
+  stream.headers = { host: "neuryx-ia.vercel.app", "content-type": "application/json" };
+  return stream;
+}
+
+function nodeRes(): ServerResponse & { body: string } {
+  const res = {
+    statusCode: 0,
+    headers: {} as Record<string, string>,
+    writableEnded: false,
+    body: "",
+    setHeader(k: string, v: string) { this.headers[k] = v; },
+    end(b?: Buffer | string) { this.body = b ? b.toString() : ""; this.writableEnded = true; },
+  };
+  return res as unknown as ServerResponse & { body: string };
+}
+
+test("universal: GET no caminho Node devolve JSON 200", async () => {
+  const res = nodeRes();
+  await authDefault(nodeReq("GET", "/api/auth"), res);
+  assert.equal(res.statusCode, 200);
+  const data = JSON.parse(res.body) as { gateEnabled: boolean };
+  assert.equal(typeof data.gateEnabled, "boolean");
+});
+
+test("universal: POST login no caminho Node devolve token", async () => {
+  const res = nodeRes();
+  await authDefault(nodeReq("POST", "/api/auth", { action: "login", code: "x" }), res);
+  assert.equal(res.statusCode, 200);
+  const data = JSON.parse(res.body) as { token: string };
+  assert.ok(data.token);
+});
+
+test("universal: Request web devolve Response diretamente", async () => {
+  const out = await authDefault(new Request("http://local/api/auth"));
+  assert.ok(out instanceof Response);
+  assert.equal((out as Response).status, 200);
+});
+
+test("universal: stream quebrado vira JSON de erro (nunca corpo vazio)", async () => {
+  const res = nodeRes();
+  const bad = { method: "POST", url: "/api/auth", headers: { host: "x" }, [Symbol.asyncIterator]() { throw new Error("stream-quebrado"); } };
+  await authDefault(bad as unknown as IncomingMessage, res);
+  // readNodeBody engole o erro de stream -> corpo ausente -> 400 JSON com mensagem clara
+  assert.equal(res.statusCode, 400);
+  const data = JSON.parse(res.body) as { error: string };
+  assert.ok(data.error.length > 0);
+});
