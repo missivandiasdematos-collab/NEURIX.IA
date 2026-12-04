@@ -2,7 +2,6 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
-  Bitcoin,
   Camera,
   Check,
   Clock3,
@@ -19,7 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { ChangeEvent, CSSProperties, DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AnalyzeResponse, AuthStatus, Decision, FeedbackOutcome, ImageQuality, RiskProfile } from "../../types";
+import type { AnalysisMode, AnalyzeResponse, AuthStatus, Decision, FeedbackOutcome, ImageQuality, RiskProfile } from "../../types";
 import {
   analyze,
   captureFrame,
@@ -32,6 +31,7 @@ import {
   type PreparedImage,
 } from "../../lib/analysis-api";
 import {
+  accuracyByRisk,
   accuracyStats,
   loadHistory,
   pushHistory,
@@ -40,29 +40,11 @@ import {
   type HistoryEntry,
 } from "../../lib/memory";
 
-type Asset = {
-  id: string;
-  name: string;
-  symbol: string;
-  icon: "pulse" | "bitcoin" | "eth" | "sol" | "bnb" | "xrp";
-};
-
-const assets: Asset[] = [
-  { id: "auto", name: "Grafico (auto)", symbol: "AUTO", icon: "pulse" },
-  { id: "general", name: "Analise Geral", symbol: "GLOBAL", icon: "pulse" },
-  { id: "bitcoin", name: "Bitcoin", symbol: "BTC", icon: "bitcoin" },
-  { id: "ethereum", name: "Ethereum", symbol: "ETH", icon: "eth" },
-  { id: "solana", name: "Solana", symbol: "SOL", icon: "sol" },
-  { id: "bnb", name: "Binance Coin", symbol: "BNB", icon: "bnb" },
-  { id: "xrp", name: "XRP", symbol: "XRP", icon: "xrp" },
-];
-
 const pipelineMessages = [
   "Validando imagem...",
   "Enviando para a IA...",
-  "Identificando grafico...",
-  "Detectando timeframe...",
-  "Reconhecendo padroes...",
+  "Lendo o grafico de candles...",
+  "Analisando tendencia e momentum...",
   "Mapeando suportes e resistencias...",
   "Calculando confluencias...",
   "Aplicando porta de decisao...",
@@ -70,14 +52,19 @@ const pipelineMessages = [
 
 const AUTO_VISION_INTERVAL_MS = 25_000;
 
-function AssetIcon({ type }: { type: Asset["icon"] }) {
-  if (type === "bitcoin") return <Bitcoin size={24} color="#f5a623" />;
-  if (type === "pulse") return <Activity size={23} />;
-  if (type === "eth") return <span className="coin-glyph">ETH</span>;
-  if (type === "sol") return <span className="coin-glyph sol">SOL</span>;
-  if (type === "bnb") return <span className="coin-glyph bnb">BNB</span>;
-  return <span className="coin-glyph xrp">XRP</span>;
-}
+const TIMEZONE_CITIES: Record<string, string> = {
+  "America/Sao_Paulo": "Brasilia",
+  "America/Manaus": "Manaus",
+  "America/New_York": "Nova York",
+  "Europe/London": "Londres",
+  "Asia/Tokyo": "Toquio",
+};
+
+const RISK_LABEL: Record<RiskProfile, string> = {
+  conservative: "Conservador",
+  moderate: "Moderado",
+  aggressive: "Agressivo",
+};
 
 function formatClock(date: Date, use24h: boolean) {
   return new Intl.DateTimeFormat("pt-BR", {
@@ -106,6 +93,12 @@ function decisionClass(decision: Decision): string {
   return "decision-neutral";
 }
 
+function decisionColor(decision: Decision): string {
+  if (decision === "COMPRA") return "var(--green)";
+  if (decision === "VENDA") return "var(--red)";
+  return "var(--orange)";
+}
+
 function formatTime(at: number): string {
   return new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" }).format(new Date(at));
 }
@@ -119,17 +112,21 @@ export function DerivShell() {
   const messageTimerRef = useRef<number | null>(null);
   const captureRef = useRef<() => void>(() => {});
 
-  const [activeAssetId, setActiveAssetId] = useState("auto");
+  const [mode, setMode] = useState<AnalysisMode>(
+    () => (localStorage.getItem("neuryx:mode") === "general" ? "general" : "market"),
+  );
+  const [assetName, setAssetName] = useState(() => localStorage.getItem("neuryx:asset") ?? "");
+  const [timeframe, setTimeframe] = useState(() => localStorage.getItem("neuryx:timeframe") ?? "");
   const [risk, setRisk] = useState<RiskProfile>(() => {
     const saved = localStorage.getItem("neuryx:risk");
     return saved === "conservative" || saved === "aggressive" ? saved : "moderate";
   });
   const [now, setNow] = useState(() => new Date());
   const [timeZone, setTimeZone] = useState(
-    () => localStorage.getItem("neuryx:timezone") ?? localStorage.getItem("dravon:timezone") ?? "America/Sao_Paulo",
+    () => localStorage.getItem("neuryx:timezone") ?? "America/Sao_Paulo",
   );
   const [use24h, setUse24h] = useState(
-    () => (localStorage.getItem("neuryx:24h") ?? localStorage.getItem("dravon:24h")) !== "false",
+    () => localStorage.getItem("neuryx:24h") !== "false",
   );
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [visionConnected, setVisionConnected] = useState(false);
@@ -148,11 +145,8 @@ export function DerivShell() {
   const [healthResult, setHealthResult] = useState<HealthProbeResult | null>(null);
   const [probing, setProbing] = useState(false);
 
-  const activeAsset = useMemo(
-    () => assets.find((asset) => asset.id === activeAssetId) ?? assets[0],
-    [activeAssetId],
-  );
   const stats = useMemo(() => accuracyStats(history), [history]);
+  const riskStats = useMemo(() => accuracyByRisk(history), [history]);
   const currentOutcome = useMemo(
     () => (result ? history.find((entry) => entry.id === result.id)?.outcome : undefined),
     [history, result],
@@ -181,7 +175,10 @@ export function DerivShell() {
     localStorage.setItem("neuryx:timezone", timeZone);
     localStorage.setItem("neuryx:24h", String(use24h));
     localStorage.setItem("neuryx:risk", risk);
-  }, [timeZone, use24h, risk]);
+    localStorage.setItem("neuryx:mode", mode);
+    localStorage.setItem("neuryx:asset", assetName);
+    localStorage.setItem("neuryx:timeframe", timeframe);
+  }, [timeZone, use24h, risk, mode, assetName, timeframe]);
 
   useEffect(() => {
     return () => {
@@ -215,19 +212,22 @@ export function DerivShell() {
       }, 1600);
 
       try {
-        const isGeneral = activeAsset.id === "general";
-        const isAuto = activeAsset.id === "auto";
+        const isGeneral = mode === "general";
+        const trimmedAsset = assetName.trim();
         const response = await analyze({
-          mode: isGeneral ? "general" : "market",
+          mode,
           image: { data: prepared.data, mime: prepared.mime },
-          market: isGeneral || isAuto ? null : { asset: activeAsset.name, symbol: activeAsset.symbol },
+          market:
+            isGeneral || !trimmedAsset
+              ? null
+              : { asset: trimmedAsset, symbol: trimmedAsset, timeframe: timeframe.trim() || undefined },
           capturedAt: prepared.capturedAt,
           quality: prepared.quality,
           risk,
           source: prepared.source,
         });
         setResult(response);
-        setHistory(pushHistory(response, isGeneral ? "Geral" : isAuto ? "Auto" : activeAsset.symbol));
+        setHistory(pushHistory(response, isGeneral ? "Geral" : trimmedAsset || "Auto"));
         setAnalysisMessage(response.simulated ? "Demonstracao concluida" : "Analise concluida");
       } catch (err) {
         setError(err instanceof Error ? err.message : "Falha na analise. Tente novamente.");
@@ -241,7 +241,7 @@ export function DerivShell() {
         setIsAnalyzing(false);
       }
     },
-    [activeAsset, risk, setPreview],
+    [mode, assetName, timeframe, risk, setPreview],
   );
 
   async function handleFiles(files: FileList | null) {
@@ -322,11 +322,6 @@ export function DerivShell() {
     }
   }
 
-  function handleAssetChange(assetId: string) {
-    setActiveAssetId(assetId);
-    setSidebarOpen(false);
-  }
-
   function handleLogout() {
     clearToken();
     window.location.reload();
@@ -355,20 +350,31 @@ export function DerivShell() {
   }, [sidebarOpen]);
 
   const timezoneLabel = getTimezoneLabel(timeZone);
-  const statusText = visionConnected ? "Vision conectado" : "Vision desconectado";
+  const timezoneCity = TIMEZONE_CITIES[timeZone] ?? timeZone;
   const providersOn = status
     ? [status.providers.google, status.providers.groq, status.providers.openrouter].filter(Boolean).length
     : 0;
+  const iaActive = providersOn > 0;
+  const systemReady = iaActive || visionConnected;
+  const pillLabel = visionConnected
+    ? "Vision ativo"
+    : iaActive
+      ? "IA ativa"
+      : status?.demo
+        ? "Demonstracao"
+        : "Sem IA";
+  const pillClass = systemReady ? "connected" : status?.demo ? "warn" : "";
   const systemLabel = error
     ? "Atencao"
     : status?.demo
       ? "Demonstracao"
-      : providersOn > 0
+      : iaActive
         ? "IA ativa"
         : visionConnected
           ? "Vision ativo"
           : "Pronto";
   const sparkPoints = sparklinePoints(stats.trend);
+  const assetLabel = mode === "general" ? "Geral" : assetName.trim() || "Auto";
 
   return (
     <>
@@ -390,9 +396,9 @@ export function DerivShell() {
               <span className="brand-name">NEURYX.IA</span>
             </div>
 
-            <div className={`status-pill ${visionConnected ? "connected" : ""}`}>
+            <div className={`status-pill ${pillClass}`}>
               <span className="status-dot" />
-              {statusText}
+              {pillLabel}
             </div>
 
             <div className="topbar-actions">
@@ -402,7 +408,7 @@ export function DerivShell() {
                 </span>
                 <span>
                   <span className="time-value">{formatClock(now, use24h)}</span>
-                  <span className="time-zone">Brasilia ({timezoneLabel})</span>
+                  <span className="time-zone">{timezoneCity} ({timezoneLabel})</span>
                 </span>
               </div>
               <button
@@ -424,30 +430,71 @@ export function DerivShell() {
           <div className="main-grid">
             <aside className={`sidebar ${sidebarOpen ? "open" : ""}`} aria-label="Menu lateral">
               <div className="sidebar-section">
-                <span className="section-label">Analise</span>
-                <div className="asset-list">
-                  {assets.map((asset) => (
-                    <button
-                      className={`asset-button ${asset.id === activeAssetId ? "active" : ""}`}
-                      key={asset.id}
-                      type="button"
-                      onClick={() => handleAssetChange(asset.id)}
-                    >
-                      <span className="nav-icon">
-                        <AssetIcon type={asset.icon} />
-                      </span>
-                      <span>
-                        <span className="asset-title">{asset.name}</span>
-                        <span className="asset-symbol">{asset.symbol}</span>
-                      </span>
-                    </button>
-                  ))}
+                <span className="section-label">Modo de analise</span>
+                <div className="mode-toggle" role="tablist" aria-label="Modo de analise">
+                  <button
+                    className={`mode-option ${mode === "market" ? "active" : ""}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={mode === "market"}
+                    onClick={() => { setMode("market"); setSidebarOpen(false); }}
+                  >
+                    <BarChart3 size={16} /> Mercado
+                  </button>
+                  <button
+                    className={`mode-option ${mode === "general" ? "active" : ""}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={mode === "general"}
+                    onClick={() => { setMode("general"); setSidebarOpen(false); }}
+                  >
+                    <Eye size={16} /> Geral
+                  </button>
                 </div>
+
+                {mode === "market" ? (
+                  <div className="context-fields">
+                    <label className="context-field">
+                      <span>Ativo (opcional)</span>
+                      <input
+                        type="text"
+                        value={assetName}
+                        maxLength={40}
+                        placeholder="Ex.: NZD/CHF, BTC/USD"
+                        onChange={(event) => setAssetName(event.target.value)}
+                      />
+                    </label>
+                    <label className="context-field">
+                      <span>Timeframe (opcional)</span>
+                      <input
+                        type="text"
+                        value={timeframe}
+                        maxLength={12}
+                        placeholder="Ex.: M1, M5, H1"
+                        onChange={(event) => setTimeframe(event.target.value)}
+                      />
+                    </label>
+                    <p className="field-hint">Em branco? A IA detecta pelo grafico.</p>
+                  </div>
+                ) : (
+                  <p className="field-hint mode-hint">
+                    Modo geral descreve a imagem, sem sinal de compra/venda.
+                  </p>
+                )}
 
                 <div className="divider" />
 
                 <span className="section-label">Configuracoes</span>
                 <div className="settings-list">
+                  <label className="setting-row">
+                    <Zap size={18} />
+                    <span>Perfil de risco</span>
+                    <select value={risk} onChange={(event) => setRisk(event.target.value as RiskProfile)}>
+                      <option value="conservative">Conservador</option>
+                      <option value="moderate">Moderado</option>
+                      <option value="aggressive">Agressivo</option>
+                    </select>
+                  </label>
                   <label className="setting-row">
                     <Clock3 size={18} />
                     <span>Formato 24 horas</span>
@@ -468,17 +515,8 @@ export function DerivShell() {
                       <option value="Asia/Tokyo">Toquio</option>
                     </select>
                   </label>
-                  <label className="setting-row">
-                    <Zap size={18} />
-                    <span>Perfil de risco</span>
-                    <select value={risk} onChange={(event) => setRisk(event.target.value as RiskProfile)}>
-                      <option value="conservative">Conservador</option>
-                      <option value="moderate">Moderado</option>
-                      <option value="aggressive">Agressivo</option>
-                    </select>
-                  </label>
                   <button
-                    className="setting-row logout-row"
+                    className="setting-row action-row"
                     type="button"
                     disabled={probing}
                     onClick={() => void runHealthProbe()}
@@ -542,6 +580,17 @@ export function DerivShell() {
                   {stats.gains} acerto{stats.gains === 1 ? "" : "s"} · {stats.losses} erro{stats.losses === 1 ? "" : "s"} ·{" "}
                   {stats.total} analise{stats.total === 1 ? "" : "s"}
                 </p>
+                <div className="memory-risk-list" aria-label="Precisao por perfil de risco">
+                  {riskStats.map((row) => (
+                    <div key={row.risk} className={`memory-risk-row ${row.risk}`}>
+                      <span className="memory-risk-name">{RISK_LABEL[row.risk]}</span>
+                      <span className="memory-risk-value">
+                        {row.accuracy !== null ? `${row.accuracy}%` : "--"}
+                        <span className="memory-risk-count">{row.rated > 0 ? ` (${row.rated})` : ""}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </section>
             </aside>
 
@@ -549,9 +598,10 @@ export function DerivShell() {
               <div className="hero-panel">
                 <div className="hero-content">
                   <div className="display-brand">
-                    <h1 className="display-title">NEURYX.IA</h1>
+                    <span className="hero-eyebrow">{mode === "general" ? "Analise geral" : `Mercado · ${assetLabel}`}</span>
+                    <h1 className="display-title">Analise de grafico com IA</h1>
                     <p className="display-subtitle">
-                      Inteligencia artificial para analise de graficos
+                      Envie um print do grafico ou use o Vision ao vivo. Perfil {RISK_LABEL[risk].toLowerCase()}.
                     </p>
                   </div>
 
@@ -580,22 +630,22 @@ export function DerivShell() {
                         <img className="preview-image" src={previewUrl} alt="Imagem analisada" />
                       ) : (
                         <>
-                          <UploadCloud className="upload-icon" size={84} strokeWidth={1.35} />
+                          <UploadCloud className="upload-icon" size={72} strokeWidth={1.4} />
                           <span className="upload-copy">
-                            {isAnalyzing ? "Processando imagem..." : "Clique ou arraste uma imagem para iniciar a analise"}
+                            {isAnalyzing ? "Processando imagem..." : "Clique ou arraste o print do grafico"}
                           </span>
                           <span className="upload-meta">PNG, JPG ou WEBP ate 10MB</span>
                         </>
                       )}
-                      <span className="analysis-state">{error ?? analysisMessage}</span>
+                      <span className={`analysis-state ${error ? "error" : ""}`}>{error ?? analysisMessage}</span>
                     </span>
                   </label>
 
                   <div className="or-divider">ou</div>
 
                   <button className="vision-button" type="button" onClick={toggleVision}>
-                    <Eye size={25} />
-                    {visionConnected ? "Desligar Analise Vision" : "Ligar Analise Vision"}
+                    <Eye size={22} />
+                    {visionConnected ? "Desligar Vision ao vivo" : "Ligar Vision ao vivo"}
                   </button>
 
                   {visionConnected && (
@@ -629,74 +679,107 @@ export function DerivShell() {
                   </div>
 
                   {result && (
-                    <section className="result-panel" aria-label="Resultado da analise">
+                    <section
+                      className={`result-panel ${
+                        result.finalDecision === "COMPRA"
+                          ? "tone-buy"
+                          : result.finalDecision === "VENDA"
+                            ? "tone-sell"
+                            : "tone-neutral"
+                      }`}
+                      aria-label="Resultado da analise"
+                    >
                       <div className="decision-line">
-                        <div className="score-ring" style={{ "--score": result.confidence } as CSSProperties}>
+                        <div
+                          className="score-ring"
+                          style={{ "--score": result.confidence, "--ring-color": decisionColor(result.finalDecision) } as CSSProperties}
+                        >
                           <span className="score-value">{result.confidence}%</span>
+                          <span className="score-caption">confianca</span>
                         </div>
                         <div className="decision-copy">
+                          <span className="decision-eyebrow">Sinal</span>
                           <h2 className={decisionClass(result.finalDecision)}>{result.finalDecision}</h2>
                           <p>{result.summary}</p>
                           <div className="result-meta">
                             <span className={`mode-badge ${result.mode === "general" ? "general" : ""}`}>
-                              {result.mode === "general" ? "Modo geral" : activeAsset.id === "auto" ? "Mercado (auto)" : activeAsset.symbol}
+                              {result.mode === "general" ? "Modo geral" : assetLabel}
                             </span>
                             {result.risk && (
-                              <span className={`risk-badge ${result.risk}`}>
-                                {result.risk === "conservative" ? "Conservador" : result.risk === "aggressive" ? "Agressivo" : "Moderado"}
-                              </span>
+                              <span className={`risk-badge ${result.risk}`}>{RISK_LABEL[result.risk]}</span>
                             )}
-                            <span>
-                              {result.provider.name}/{result.provider.model}
-                            </span>
+                            <span>{result.provider.name}/{result.provider.model}</span>
                             <span>{(result.tookMs / 1000).toFixed(1)}s</span>
                             {result.simulated && <span className="simulated-badge">SIMULADO</span>}
                           </div>
                         </div>
                       </div>
 
-                      {result.reasons.length > 0 && (
-                        <ul className="reasons">
-                          {result.reasons.map((reason) => (
-                            <li key={reason}>
-                              <Check size={17} color="#7be06d" />
-                              {reason}
-                            </li>
+                      {result.indicators && Object.keys(result.indicators).length > 0 && (
+                        <div className="indicators-grid">
+                          {Object.entries(result.indicators).map(([key, value]) => (
+                            <div key={key} className="indicator-chip">
+                              <span className="indicator-key">{key}</span>
+                              <span className="indicator-val">{value}</span>
+                            </div>
                           ))}
-                        </ul>
+                        </div>
+                      )}
+
+                      {result.reasons.length > 0 && (
+                        <div className="result-section">
+                          <span className="result-section-title">Leitura tecnica</span>
+                          <ul className="reasons">
+                            {result.reasons.map((reason) => (
+                              <li key={reason}>
+                                <Check size={17} color="#7be06d" />
+                                {reason}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
                       )}
 
                       {result.findings && result.findings.length > 0 && (
-                        <ul className="reasons">
-                          {result.findings.map((finding) => (
-                            <li key={finding}>
-                              <Check size={17} color="#72a8ff" />
-                              {finding}
-                            </li>
-                          ))}
-                        </ul>
+                        <div className="result-section">
+                          <span className="result-section-title">Observacoes</span>
+                          <ul className="reasons">
+                            {result.findings.map((finding) => (
+                              <li key={finding}>
+                                <Check size={17} color="#72a8ff" />
+                                {finding}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
                       )}
 
                       {result.risks.length > 0 && (
-                        <ul className="reasons risks">
-                          {result.risks.map((risk) => (
-                            <li key={risk}>
-                              <AlertTriangle size={17} color="#f2a43b" />
-                              {risk}
-                            </li>
-                          ))}
-                        </ul>
+                        <div className="result-section">
+                          <span className="result-section-title">Riscos</span>
+                          <ul className="reasons risks">
+                            {result.risks.map((riskItem) => (
+                              <li key={riskItem}>
+                                <AlertTriangle size={17} color="#f2a43b" />
+                                {riskItem}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
                       )}
 
                       {result.gateReasons.length > 0 && (
-                        <ul className="reasons gate">
-                          {result.gateReasons.map((reason) => (
-                            <li key={reason}>
-                              <ShieldCheck size={17} color="#72a8ff" />
-                              {reason}
-                            </li>
-                          ))}
-                        </ul>
+                        <div className="result-section">
+                          <span className="result-section-title">Porta de decisao</span>
+                          <ul className="reasons gate">
+                            {result.gateReasons.map((reason) => (
+                              <li key={reason}>
+                                <ShieldCheck size={17} color="#72a8ff" />
+                                {reason}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
                       )}
 
                       {result.verifier && (
@@ -707,6 +790,7 @@ export function DerivShell() {
                       )}
 
                       <div className="feedback-actions">
+                        <span className="feedback-question">A analise acertou?</span>
                         <button
                           className={`feedback-button ${currentOutcome === "gain" ? "selected" : ""}`}
                           type="button"
@@ -727,7 +811,7 @@ export function DerivShell() {
                         </button>
                         {currentOutcome && (
                           <span className="feedback-saved">
-                            Feedback registrado: {currentOutcome === "gain" ? "acerto" : "erro"}
+                            Registrado: {currentOutcome === "gain" ? "acerto" : "erro"}
                           </span>
                         )}
                       </div>
@@ -741,10 +825,10 @@ export function DerivShell() {
               <div className="metrics-row" aria-label="Indicadores do sistema">
                 <article className="metric-tile">
                   <span className="metric-icon">
-                    <ImageIcon size={23} />
+                    <ImageIcon size={22} />
                   </span>
                   <span>
-                    <span className="metric-label">Qualidade da Imagem</span>
+                    <span className="metric-label">Qualidade da imagem</span>
                     <span className={`metric-value ${quality ? "good" : ""}`}>
                       {quality ? `${quality.score}%` : "--"}
                     </span>
@@ -756,10 +840,10 @@ export function DerivShell() {
 
                 <article className="metric-tile">
                   <span className="metric-icon">
-                    <ShieldCheck size={23} />
+                    <ShieldCheck size={22} />
                   </span>
                   <span>
-                    <span className="metric-label">Confianca da Analise</span>
+                    <span className="metric-label">Confianca da analise</span>
                     <span className={`metric-value ${result ? "good" : ""}`}>
                       {result ? `${result.confidence}%` : "--"}
                     </span>
@@ -771,10 +855,10 @@ export function DerivShell() {
 
                 <article className="metric-tile">
                   <span className="metric-icon">
-                    <Clock3 size={23} />
+                    <Clock3 size={22} />
                   </span>
                   <span>
-                    <span className="metric-label">Tempo de Resposta</span>
+                    <span className="metric-label">Tempo de resposta</span>
                     <span className="metric-value">
                       {result ? `${(result.tookMs / 1000).toFixed(1)}s` : "--"}
                     </span>
@@ -786,11 +870,11 @@ export function DerivShell() {
 
                 <article className="metric-tile">
                   <span className="metric-icon green">
-                    <BarChart3 size={23} />
+                    <BarChart3 size={22} />
                   </span>
                   <span>
-                    <span className="metric-label">Status do Sistema</span>
-                    <span className="metric-value ready">{systemLabel}</span>
+                    <span className="metric-label">Status do sistema</span>
+                    <span className={`metric-value ${systemReady ? "ready" : status?.demo ? "warn" : ""}`}>{systemLabel}</span>
                     <span className="metric-helper">
                       {providersOn > 0
                         ? `${providersOn} provedor(es) de IA`

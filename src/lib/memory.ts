@@ -1,4 +1,4 @@
-import type { AnalyzeResponse, Decision, FeedbackOutcome } from "../types";
+import type { AnalyzeResponse, Decision, FeedbackOutcome, RiskProfile } from "../types";
 
 const HISTORY_KEY = "neuryx:history";
 const MAX_ENTRIES = 60;
@@ -15,6 +15,7 @@ export interface HistoryEntry {
   model: string;
   outcome?: FeedbackOutcome;
   simulated?: boolean;
+  risk?: RiskProfile;
 }
 
 export function loadHistory(): HistoryEntry[] {
@@ -48,6 +49,7 @@ export function pushHistory(response: AnalyzeResponse, asset: string): HistoryEn
     provider: response.provider.name,
     model: response.provider.model,
     simulated: response.simulated,
+    risk: response.risk,
   };
   const entries = [entry, ...loadHistory().filter((item) => item.id !== entry.id)].slice(0, MAX_ENTRIES);
   persist(entries);
@@ -91,6 +93,31 @@ export function accuracyStats(entries: HistoryEntry[]): AccuracyStats {
     accuracy: rated.length > 0 ? Math.round((gains / rated.length) * 1000) / 10 : null,
     trend,
   };
+}
+
+export interface RiskAccuracy {
+  risk: RiskProfile;
+  rated: number;
+  gains: number;
+  accuracy: number | null;
+}
+
+const RISK_ORDER: RiskProfile[] = ["conservative", "moderate", "aggressive"];
+
+/** Precisao real separada por perfil de risco (so conta analises avaliadas). */
+export function accuracyByRisk(entries: HistoryEntry[]): RiskAccuracy[] {
+  return RISK_ORDER.map((risk) => {
+    const rated = entries.filter(
+      (entry) => entry.risk === risk && (entry.outcome === "gain" || entry.outcome === "loss"),
+    );
+    const gains = rated.filter((entry) => entry.outcome === "gain").length;
+    return {
+      risk,
+      rated: rated.length,
+      gains,
+      accuracy: rated.length > 0 ? Math.round((gains / rated.length) * 1000) / 10 : null,
+    };
+  });
 }
 
 export function sparklinePoints(trend: number[], width = 120, height = 44): string {
