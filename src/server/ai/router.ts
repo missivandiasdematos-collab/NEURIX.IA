@@ -1,7 +1,7 @@
-import { AiError } from "./errors";
-import { log } from "./logger";
-import { envNumber } from "./providers";
-import type { AiCallResult, AiImage, AiProvider, RouteAttempt, RoutePlanEntry } from "./types";
+import { AiError } from "./errors.js";
+import { log } from "./logger.js";
+import { envNumber } from "./providers.js";
+import type { AiCallResult, AiImage, AiProvider, RouteAttempt, RoutePlanEntry } from "./types.js";
 
 export interface RouterInput {
   system: string;

@@ -1,5 +1,5 @@
-import type { AnalyzeResponse, FeedbackOutcome } from "../types";
-import { log } from "./ai/logger";
+import type { AnalyzeResponse, FeedbackOutcome } from "../types.js";
+import { log } from "./ai/logger.js";
 
 export interface MemoryConfig {
   url: string;

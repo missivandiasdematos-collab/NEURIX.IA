@@ -1,6 +1,6 @@
-import { firstEnv, GOOGLE_KEY_NAMES, GROQ_KEY_NAMES, OPENROUTER_KEY_NAMES } from "./providers";
-import type { ProviderHealth } from "../../types";
-import { getMemoryConfig } from "../supabase";
+import { firstEnv, GOOGLE_KEY_NAMES, GROQ_KEY_NAMES, OPENROUTER_KEY_NAMES } from "./providers.js";
+import type { ProviderHealth } from "../../types.js";
+import { getMemoryConfig } from "../supabase.js";
 
 export function providerHealth(env: NodeJS.ProcessEnv = process.env): ProviderHealth {
   return {

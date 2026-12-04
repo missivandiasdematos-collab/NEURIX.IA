@@ -6,9 +6,9 @@ import {
   TOKEN_TTL_MS,
   verifyCode,
   verifyToken,
-} from "../src/server/access";
-import { systemHealth } from "../src/server/ai/health";
-import { log } from "../src/server/ai/logger";
+} from "../src/server/access.js";
+import { systemHealth } from "../src/server/ai/health.js";
+import { log } from "../src/server/ai/logger.js";
 import {
   ApiValidationError,
   clientIp,
@@ -17,7 +17,7 @@ import {
   readJson,
   toVercelHandler,
   type ApiHandler,
-} from "../src/server/vercel-runtime";
+} from "../src/server/vercel-runtime.js";
 
 export const handler: ApiHandler = async (req) => {
   const env = process.env;

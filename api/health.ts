@@ -1,9 +1,9 @@
-import { authorizeRequest, getAccessConfig } from "../src/server/access";
-import { systemHealth } from "../src/server/ai/health";
-import { log } from "../src/server/ai/logger";
-import { buildRegistry, buildRoutePlan } from "../src/server/ai/registry";
-import { getMemoryConfig } from "../src/server/supabase";
-import { json, toVercelHandler, type ApiHandler } from "../src/server/vercel-runtime";
+import { authorizeRequest, getAccessConfig } from "../src/server/access.js";
+import { systemHealth } from "../src/server/ai/health.js";
+import { log } from "../src/server/ai/logger.js";
+import { buildRegistry, buildRoutePlan } from "../src/server/ai/registry.js";
+import { getMemoryConfig } from "../src/server/supabase.js";
+import { json, toVercelHandler, type ApiHandler } from "../src/server/vercel-runtime.js";
 
 /**
  * GET /api/health           -> status de configuracao (sem segredos, sem custo)

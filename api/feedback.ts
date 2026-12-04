@@ -1,7 +1,7 @@
-import type { FeedbackOutcome } from "../src/types";
-import { authorizeRequest, getAccessConfig } from "../src/server/access";
-import { log } from "../src/server/ai/logger";
-import { getMemoryConfig, saveFeedback } from "../src/server/supabase";
+import type { FeedbackOutcome } from "../src/types.js";
+import { authorizeRequest, getAccessConfig } from "../src/server/access.js";
+import { log } from "../src/server/ai/logger.js";
+import { getMemoryConfig, saveFeedback } from "../src/server/supabase.js";
 import {
   ApiValidationError,
   errorJson,
@@ -9,7 +9,7 @@ import {
   readJson,
   toVercelHandler,
   type ApiHandler,
-} from "../src/server/vercel-runtime";
+} from "../src/server/vercel-runtime.js";
 
 const OUTCOMES = new Set<FeedbackOutcome>(["gain", "loss", "skip"]);
 

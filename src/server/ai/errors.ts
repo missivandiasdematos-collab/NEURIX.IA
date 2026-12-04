@@ -1,4 +1,4 @@
-import type { RouteAttempt } from "./types";
+import type { RouteAttempt } from "./types.js";
 
 export type AiErrorCode =
   | "TIMEOUT"

@@ -1,6 +1,6 @@
-import type { AnalysisMode, ImageQuality, MarketContext } from "../../types";
-import type { PromptBundle } from "./types";
-import type { RawAiAnalysis } from "./schema";
+import type { AnalysisMode, ImageQuality, MarketContext } from "../../types.js";
+import type { PromptBundle } from "./types.js";
+import type { RawAiAnalysis } from "./schema.js";
 
 const MARKET_SYSTEM = `Voce e o motor de analise visual do NEURYX.IA, um sistema privado de pre-validacao de graficos financeiros.
 Regras inviolaveis:

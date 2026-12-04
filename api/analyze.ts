@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto";
-import type { AnalyzeResponse, ProviderAttempt } from "../src/types";
-import { DISCLAIMER, NEUTRAL_DECISION } from "../src/types";
-import { authorizeRequest, getAccessConfig } from "../src/server/access";
-import { applyDecisionGate, gateSettings, validateAnalyzeRequest } from "../src/server/analysis-core";
-import { buildAnalystPrompt, buildVerifierPrompt } from "../src/server/ai/agents";
-import { AiError } from "../src/server/ai/errors";
-import { demoEnabled, verifierEnabled } from "../src/server/ai/health";
-import { log } from "../src/server/ai/logger";
-import { buildRegistry, buildRoutePlan } from "../src/server/ai/registry";
-import { runWithFallback } from "../src/server/ai/router";
-import { parseAnalysis, parseVerifier } from "../src/server/ai/schema";
-import { getMemoryConfig, saveAnalysis } from "../src/server/supabase";
+import type { AnalyzeResponse, ProviderAttempt } from "../src/types.js";
+import { DISCLAIMER, NEUTRAL_DECISION } from "../src/types.js";
+import { authorizeRequest, getAccessConfig } from "../src/server/access.js";
+import { applyDecisionGate, gateSettings, validateAnalyzeRequest } from "../src/server/analysis-core.js";
+import { buildAnalystPrompt, buildVerifierPrompt } from "../src/server/ai/agents.js";
+import { AiError } from "../src/server/ai/errors.js";
+import { demoEnabled, verifierEnabled } from "../src/server/ai/health.js";
+import { log } from "../src/server/ai/logger.js";
+import { buildRegistry, buildRoutePlan } from "../src/server/ai/registry.js";
+import { runWithFallback } from "../src/server/ai/router.js";
+import { parseAnalysis, parseVerifier } from "../src/server/ai/schema.js";
+import { getMemoryConfig, saveAnalysis } from "../src/server/supabase.js";
 import {
   ApiValidationError,
   errorJson,
@@ -18,7 +18,7 @@ import {
   readJson,
   toVercelHandler,
   type ApiHandler,
-} from "../src/server/vercel-runtime";
+} from "../src/server/vercel-runtime.js";
 
 function buildDemoResponse(request: ReturnType<typeof validateAnalyzeRequest>, started: number): AnalyzeResponse {
   const analyzedAt = Date.now();

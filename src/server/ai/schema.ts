@@ -1,6 +1,6 @@
-import type { AiIndicators, AnalysisMode, Decision } from "../../types";
-import { NEUTRAL_DECISION } from "../../types";
-import { parseError } from "./errors";
+import type { AiIndicators, AnalysisMode, Decision } from "../../types.js";
+import { NEUTRAL_DECISION } from "../../types.js";
+import { parseError } from "./errors.js";
 
 export interface RawAiAnalysis {
   decision: Decision;

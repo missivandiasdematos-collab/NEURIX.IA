@@ -1,5 +1,5 @@
-import { httpError, networkError, parseError, timeoutError } from "./errors";
-import type { AiCallInput, AiCallResult, AiProvider, ProviderName } from "./types";
+import { httpError, networkError, parseError, timeoutError } from "./errors.js";
+import type { AiCallInput, AiCallResult, AiProvider, ProviderName } from "./types.js";
 
 export const GOOGLE_KEY_NAMES = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "AI_GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"];
 export const GROQ_KEY_NAMES = ["GROQ_API_KEY", "AI_GROQ_API_KEY"];

@@ -1,8 +1,8 @@
-import type { AnalyzeRequest, Decision, ImageQuality } from "../types";
-import { NEUTRAL_DECISION } from "../types";
-import { ApiValidationError } from "./vercel-runtime";
-import { envNumber } from "./ai/providers";
-import type { RawAiAnalysis } from "./ai/schema";
+import type { AnalyzeRequest, Decision, ImageQuality } from "../types.js";
+import { NEUTRAL_DECISION } from "../types.js";
+import { ApiValidationError } from "./vercel-runtime.js";
+import { envNumber } from "./ai/providers.js";
+import type { RawAiAnalysis } from "./ai/schema.js";
 
 export const MAX_IMAGE_BASE64_BYTES = 4_000_000;
 const ALLOWED_MIME = new Set(["image/png", "image/jpeg", "image/webp"]);

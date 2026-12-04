@@ -1,5 +1,5 @@
-import { createGoogleProvider, createGroqProvider, createOpenRouterProvider } from "./providers";
-import type { AiProvider, ProviderName, RoutePlanEntry } from "./types";
+import { createGoogleProvider, createGroqProvider, createOpenRouterProvider } from "./providers.js";
+import type { AiProvider, ProviderName, RoutePlanEntry } from "./types.js";
 
 export function buildRegistry(env: NodeJS.ProcessEnv = process.env): AiProvider[] {
   return [createGoogleProvider(env), createGroqProvider(env), createOpenRouterProvider(env)].filter(
