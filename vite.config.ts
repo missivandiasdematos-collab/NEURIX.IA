@@ -44,7 +44,7 @@ function devApiPlugin(mode: string): Plugin {
 
       server.middlewares.use(async (req, res, next) => {
         const url = req.url ?? "";
-        const match = url.match(/^\/api\/(auth|analyze|feedback)(\?|$)/);
+        const match = url.match(/^\/api\/(auth|analyze|feedback|health)(\?|$)/);
         if (!match) return next();
 
         try {

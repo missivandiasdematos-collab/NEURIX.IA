@@ -223,3 +223,34 @@ export async function captureFrame(video: HTMLVideoElement): Promise<PreparedIma
     capturedAt: Date.now(),
   };
 }
+
+export interface ProviderProbe {
+  ok: boolean;
+  model: string;
+  ms: number;
+  error?: string;
+  sample?: string;
+}
+
+export interface HealthProbeResult {
+  gateEnabled: boolean;
+  providers: { google: boolean; groq: boolean; openrouter: boolean };
+  memory: boolean;
+  demo: boolean;
+  verifier: boolean;
+  routePlan: string[];
+  probe?: {
+    providers: Record<string, ProviderProbe>;
+    memory: { enabled: boolean; ok?: boolean; status?: number; error?: string };
+  };
+}
+
+/** Dispara o ping real nos provedores de IA (usa o token da sessao). */
+export async function probeHealth(): Promise<HealthProbeResult> {
+  const response = await fetch("/api/health?probe=1", {
+    headers: { accept: "application/json", ...authHeaders() },
+  });
+  handleUnauthorized(response);
+  if (!response.ok) throw new Error(await parseError(response));
+  return (await response.json()) as HealthProbeResult;
+}

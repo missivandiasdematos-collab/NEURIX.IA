@@ -1431,3 +1431,46 @@ button,
     display: none;
   }
 }
+
+.health-probe {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.health-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 0.8rem;
+}
+
+.health-row.ok .health-status {
+  color: var(--green);
+}
+
+.health-row.fail .health-status {
+  color: var(--red);
+}
+
+.health-name {
+  font-weight: 700;
+  color: var(--text);
+  min-width: 74px;
+}
+
+.health-status {
+  color: var(--muted);
+}
+
+.health-error {
+  flex-basis: 100%;
+  color: var(--muted-2);
+  font-size: 0.74rem;
+  line-height: 1.4;
+}

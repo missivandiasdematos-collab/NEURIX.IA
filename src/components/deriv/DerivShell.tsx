@@ -26,7 +26,9 @@ import {
   clearToken,
   fetchStatus,
   prepareImage,
+  probeHealth,
   sendFeedback,
+  type HealthProbeResult,
   type PreparedImage,
 } from "../../lib/analysis-api";
 import {
@@ -138,6 +140,8 @@ export function DerivShell() {
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [feedbackBusy, setFeedbackBusy] = useState(false);
+  const [healthResult, setHealthResult] = useState<HealthProbeResult | null>(null);
+  const [probing, setProbing] = useState(false);
 
   const activeAsset = useMemo(
     () => assets.find((asset) => asset.id === activeAssetId) ?? assets[0],
@@ -321,6 +325,19 @@ export function DerivShell() {
     window.location.reload();
   }
 
+  async function runHealthProbe() {
+    if (probing) return;
+    setProbing(true);
+    setError(null);
+    try {
+      setHealthResult(await probeHealth());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao testar os provedores.");
+    } finally {
+      setProbing(false);
+    }
+  }
+
   useEffect(() => {
     if (!sidebarOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -444,11 +461,46 @@ export function DerivShell() {
                       <option value="Asia/Tokyo">Toquio</option>
                     </select>
                   </label>
+                  <button
+                    className="setting-row logout-row"
+                    type="button"
+                    disabled={probing}
+                    onClick={() => void runHealthProbe()}
+                  >
+                    <Activity size={18} />
+                    <span>{probing ? "Testando IAs..." : "Testar IAs"}</span>
+                  </button>
                   <button className="setting-row logout-row" type="button" onClick={handleLogout}>
                     <LogOut size={18} />
                     <span>Sair da sessao</span>
                   </button>
                 </div>
+
+                {healthResult?.probe && (
+                  <div className="health-probe" aria-label="Resultado do teste de IAs">
+                    {Object.entries(healthResult.probe.providers).map(([name, probe]) => (
+                      <div key={name} className={`health-row ${probe.ok ? "ok" : "fail"}`}>
+                        <span className="health-name">{name}</span>
+                        <span className="health-status">
+                          {probe.ok ? `OK (${probe.ms}ms)` : "FALHOU"}
+                        </span>
+                        {!probe.ok && probe.error && (
+                          <span className="health-error">{probe.error}</span>
+                        )}
+                      </div>
+                    ))}
+                    <div className={`health-row ${healthResult.probe.memory.ok ? "ok" : "fail"}`}>
+                      <span className="health-name">memoria</span>
+                      <span className="health-status">
+                        {healthResult.probe.memory.enabled
+                          ? healthResult.probe.memory.ok
+                            ? "Supabase OK"
+                            : "FALHOU"
+                          : "local"}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <section className="memory-panel" aria-label="Memoria evolutiva">

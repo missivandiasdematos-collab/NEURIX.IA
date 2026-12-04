@@ -3,6 +3,7 @@ import { after, before, test } from "node:test";
 import { handler as authHandler } from "../api/auth";
 import { handler as analyzeHandler } from "../api/analyze";
 import { handler as feedbackHandler } from "../api/feedback";
+import { handler as healthHandler } from "../api/health";
 import { issueToken, sha256Hex, resetRateLimit } from "../src/server/access";
 
 const SECRET = "runtime-test-secret-32-characters!";
@@ -148,4 +149,33 @@ test("feedback valida campos e responde ok com memoria desligada", async () => {
 test("metodos errados devolvem 405", async () => {
   const res = await analyzeHandler(new Request("http://local/api/analyze", { method: "GET" }));
   assert.equal(res.status, 405);
+});
+
+test("GET /api/health sem probe devolve config sem segredos", async () => {
+  const res = await healthHandler(new Request("http://local/api/health"));
+  assert.equal(res.status, 200);
+  const data = (await res.json()) as Record<string, unknown>;
+  assert.equal(data.ok, true);
+  assert.equal("ACCESS_SECRET" in data, false);
+  assert.ok(Array.isArray(data.routePlan));
+});
+
+test("probe exige autorizacao quando o gate esta ligado", async () => {
+  process.env.ACCESS_SECRET = SECRET;
+  process.env.PRIVATE_ACCESS_CODE_HASHES = HASH;
+
+  const denied = await healthHandler(new Request("http://local/api/health?probe=1"));
+  assert.equal(denied.status, 401);
+
+  const token = issueToken(HASH, { hashes: [HASH], secret: SECRET, gateEnabled: true });
+  const ok = await healthHandler(
+    new Request("http://local/api/health?probe=1", { headers: { authorization: `Bearer ${token}` } }),
+  );
+  assert.equal(ok.status, 200);
+  const data = (await ok.json()) as { probe: { providers: Record<string, unknown> } };
+  assert.ok(data.probe);
+  assert.deepEqual(data.probe.providers, {});
+
+  delete process.env.ACCESS_SECRET;
+  delete process.env.PRIVATE_ACCESS_CODE_HASHES;
 });
