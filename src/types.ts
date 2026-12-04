@@ -1,5 +1,11 @@
 export type AnalysisMode = "market" | "general";
 
+/** Postura de risco: controla o minimo de confianca e a agressividade do prompt. */
+export type RiskProfile = "conservative" | "moderate" | "aggressive";
+
+/** Origem da captura: "upload" (print enviado) ou "vision" (quadro ao vivo). */
+export type CaptureSource = "upload" | "vision";
+
 export type Decision = "COMPRA" | "VENDA" | "NAO FAZER NADA";
 
 export const NEUTRAL_DECISION: Decision = "NAO FAZER NADA";
@@ -27,6 +33,8 @@ export interface AnalyzeRequest {
   market?: MarketContext | null;
   capturedAt: number;
   quality: ImageQuality;
+  risk?: RiskProfile;
+  source?: CaptureSource;
 }
 
 export interface AiIndicators {
@@ -73,6 +81,7 @@ export interface AnalyzeResponse {
   freshnessMs: number;
   memory: "saved" | "off" | "error";
   simulated?: boolean;
+  risk?: RiskProfile;
   disclaimer: string;
 }
 

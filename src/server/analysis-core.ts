@@ -1,8 +1,23 @@
-import type { AnalyzeRequest, Decision, ImageQuality } from "../types.js";
+import type { AnalyzeRequest, CaptureSource, Decision, ImageQuality, RiskProfile } from "../types.js";
 import { NEUTRAL_DECISION } from "../types.js";
 import { ApiValidationError } from "./vercel-runtime.js";
 import { envNumber } from "./ai/providers.js";
 import type { RawAiAnalysis } from "./ai/schema.js";
+
+/** Minimo de confianca por perfil de risco (perfil mais agressivo aceita menos). */
+export const RISK_MIN_CONFIDENCE: Record<RiskProfile, number> = {
+  conservative: 72,
+  moderate: 58,
+  aggressive: 48,
+};
+
+export function normalizeRisk(value: unknown): RiskProfile {
+  return value === "conservative" || value === "aggressive" ? value : "moderate";
+}
+
+function normalizeSource(value: unknown): CaptureSource {
+  return value === "vision" ? "vision" : "upload";
+}
 
 export const MAX_IMAGE_BASE64_BYTES = 4_000_000;
 const ALLOWED_MIME = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -56,6 +71,8 @@ export function validateAnalyzeRequest(body: unknown): AnalyzeRequest {
     image: { data: image.data.replace(/\r?\n/g, ""), mime: image.mime },
     market,
     capturedAt: obj.capturedAt,
+    risk: normalizeRisk(obj.risk),
+    source: normalizeSource(obj.source),
     quality: {
       width: Math.max(0, Math.round(quality.width)),
       height: Math.max(0, Math.round(quality.height)),
@@ -74,6 +91,8 @@ export interface GateInput {
   maxAgeMs: number;
   minConfidence: number;
   verifierAgree?: boolean | null;
+  /** "upload" (print) nao bloqueia por validade; "vision" (ao vivo) bloqueia. */
+  source?: CaptureSource;
 }
 
 export interface GateOutput {
@@ -94,13 +113,18 @@ export function applyDecisionGate(input: GateInput): GateOutput {
     blocks.push("Modo geral: nenhum sinal de mercado e emitido.");
   }
 
+  // Validade so e critico para captura AO VIVO (Vision). Em print enviado,
+  // o horario do arquivo nao e confiavel, entao nao bloqueia o sinal por idade.
   const age = analyzedAt - capturedAt;
-  if (!Number.isFinite(capturedAt) || capturedAt <= 0) {
-    blocks.push("Horario da captura ausente: validade nao pode ser verificada.");
-  } else if (age > maxAgeMs) {
-    blocks.push(`Captura com ${Math.round(age / 1000)}s de idade (limite: ${Math.round(maxAgeMs / 1000)}s). Sinal expirado.`);
-  } else if (age < -120_000) {
-    blocks.push("Horario da captura muito a frente do servidor: relogio inconsistente.");
+  const liveCapture = input.source === "vision";
+  if (liveCapture) {
+    if (!Number.isFinite(capturedAt) || capturedAt <= 0) {
+      blocks.push("Horario da captura ausente: validade nao pode ser verificada.");
+    } else if (age > maxAgeMs) {
+      blocks.push(`Captura com ${Math.round(age / 1000)}s de idade (limite: ${Math.round(maxAgeMs / 1000)}s). Sinal expirado.`);
+    } else if (age < -120_000) {
+      blocks.push("Horario da captura muito a frente do servidor: relogio inconsistente.");
+    }
   }
 
   if (quality.score < 50 || quality.width < 640 || quality.height < 360) {
@@ -134,9 +158,9 @@ export function applyDecisionGate(input: GateInput): GateOutput {
   };
 }
 
-export function gateSettings(env: NodeJS.ProcessEnv = process.env) {
+export function gateSettings(env: NodeJS.ProcessEnv = process.env, risk: RiskProfile = "moderate") {
   return {
     maxAgeMs: envNumber(env, "ANALYSIS_MAX_AGE_MS", 75000),
-    minConfidence: envNumber(env, "DECISION_MIN_CONFIDENCE", 75),
+    minConfidence: envNumber(env, "DECISION_MIN_CONFIDENCE", RISK_MIN_CONFIDENCE[risk]),
   };
 }

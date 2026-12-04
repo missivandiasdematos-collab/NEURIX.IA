@@ -1,4 +1,4 @@
-import type { AnalyzeRequest, AnalyzeResponse, AuthStatus, FeedbackOutcome, ImageQuality } from "../types";
+import type { AnalyzeRequest, AnalyzeResponse, AuthStatus, CaptureSource, FeedbackOutcome, ImageQuality } from "../types";
 
 const TOKEN_KEY = "neuryx:access-token";
 export const UNAUTHORIZED_EVENT = "neuryx:unauthorized";
@@ -110,6 +110,7 @@ export interface PreparedImage {
   quality: ImageQuality;
   previewUrl: string;
   capturedAt: number;
+  source: CaptureSource;
 }
 
 function loadImage(url: string): Promise<HTMLImageElement> {
@@ -188,6 +189,7 @@ export async function prepareImage(file: File): Promise<PreparedImage> {
       quality,
       previewUrl: url,
       capturedAt: file.lastModified > 0 ? file.lastModified : Date.now(),
+      source: "upload",
     };
   } catch (err) {
     URL.revokeObjectURL(url);
@@ -221,6 +223,7 @@ export async function captureFrame(video: HTMLVideoElement): Promise<PreparedIma
     quality: { width, height, bytes: blob.size, score: estimateQuality(width, height, blob.size) },
     previewUrl,
     capturedAt: Date.now(),
+    source: "vision",
   };
 }
 

@@ -47,6 +47,7 @@ function buildDemoResponse(request: ReturnType<typeof validateAnalyzeRequest>, s
     freshnessMs: analyzedAt - request.capturedAt,
     memory: "off",
     simulated: true,
+    risk: request.risk,
     disclaimer: DISCLAIMER,
   };
 }
@@ -81,7 +82,7 @@ export const handler: ApiHandler = async (req) => {
     );
   }
 
-  const { system, prompt } = buildAnalystPrompt(request.mode, request.market, request.quality);
+  const { system, prompt } = buildAnalystPrompt(request.mode, request.market, request.quality, request.risk);
   const plan = buildRoutePlan(env, registry);
 
   let result;
@@ -133,7 +134,7 @@ export const handler: ApiHandler = async (req) => {
   }
 
   const analyzedAt = Date.now();
-  const settings = gateSettings(env);
+  const settings = gateSettings(env, request.risk);
   const gate = applyDecisionGate({
     mode: request.mode,
     raw,
@@ -143,6 +144,7 @@ export const handler: ApiHandler = async (req) => {
     maxAgeMs: settings.maxAgeMs,
     minConfidence: settings.minConfidence,
     verifierAgree: verifier?.ok ?? null,
+    source: request.source,
   });
 
   const response: AnalyzeResponse = {
@@ -165,6 +167,7 @@ export const handler: ApiHandler = async (req) => {
     analyzedAt,
     freshnessMs: analyzedAt - request.capturedAt,
     memory: "off",
+    risk: request.risk,
     disclaimer: DISCLAIMER,
   };
 

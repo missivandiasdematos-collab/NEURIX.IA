@@ -19,7 +19,7 @@ import {
   Zap,
 } from "lucide-react";
 import { ChangeEvent, CSSProperties, DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AnalyzeResponse, AuthStatus, Decision, FeedbackOutcome, ImageQuality } from "../../types";
+import type { AnalyzeResponse, AuthStatus, Decision, FeedbackOutcome, ImageQuality, RiskProfile } from "../../types";
 import {
   analyze,
   captureFrame,
@@ -48,6 +48,7 @@ type Asset = {
 };
 
 const assets: Asset[] = [
+  { id: "auto", name: "Grafico (auto)", symbol: "AUTO", icon: "pulse" },
   { id: "general", name: "Analise Geral", symbol: "GLOBAL", icon: "pulse" },
   { id: "bitcoin", name: "Bitcoin", symbol: "BTC", icon: "bitcoin" },
   { id: "ethereum", name: "Ethereum", symbol: "ETH", icon: "eth" },
@@ -118,7 +119,11 @@ export function DerivShell() {
   const messageTimerRef = useRef<number | null>(null);
   const captureRef = useRef<() => void>(() => {});
 
-  const [activeAssetId, setActiveAssetId] = useState("general");
+  const [activeAssetId, setActiveAssetId] = useState("auto");
+  const [risk, setRisk] = useState<RiskProfile>(() => {
+    const saved = localStorage.getItem("neuryx:risk");
+    return saved === "conservative" || saved === "aggressive" ? saved : "moderate";
+  });
   const [now, setNow] = useState(() => new Date());
   const [timeZone, setTimeZone] = useState(
     () => localStorage.getItem("neuryx:timezone") ?? localStorage.getItem("dravon:timezone") ?? "America/Sao_Paulo",
@@ -175,7 +180,8 @@ export function DerivShell() {
   useEffect(() => {
     localStorage.setItem("neuryx:timezone", timeZone);
     localStorage.setItem("neuryx:24h", String(use24h));
-  }, [timeZone, use24h]);
+    localStorage.setItem("neuryx:risk", risk);
+  }, [timeZone, use24h, risk]);
 
   useEffect(() => {
     return () => {
@@ -209,18 +215,19 @@ export function DerivShell() {
       }, 1600);
 
       try {
+        const isGeneral = activeAsset.id === "general";
+        const isAuto = activeAsset.id === "auto";
         const response = await analyze({
-          mode: activeAsset.id === "general" ? "general" : "market",
+          mode: isGeneral ? "general" : "market",
           image: { data: prepared.data, mime: prepared.mime },
-          market:
-            activeAsset.id === "general"
-              ? null
-              : { asset: activeAsset.name, symbol: activeAsset.symbol },
+          market: isGeneral || isAuto ? null : { asset: activeAsset.name, symbol: activeAsset.symbol },
           capturedAt: prepared.capturedAt,
           quality: prepared.quality,
+          risk,
+          source: prepared.source,
         });
         setResult(response);
-        setHistory(pushHistory(response, activeAsset.id === "general" ? "Geral" : activeAsset.symbol));
+        setHistory(pushHistory(response, isGeneral ? "Geral" : isAuto ? "Auto" : activeAsset.symbol));
         setAnalysisMessage(response.simulated ? "Demonstracao concluida" : "Analise concluida");
       } catch (err) {
         setError(err instanceof Error ? err.message : "Falha na analise. Tente novamente.");
@@ -234,7 +241,7 @@ export function DerivShell() {
         setIsAnalyzing(false);
       }
     },
-    [activeAsset, setPreview],
+    [activeAsset, risk, setPreview],
   );
 
   async function handleFiles(files: FileList | null) {
@@ -461,6 +468,15 @@ export function DerivShell() {
                       <option value="Asia/Tokyo">Toquio</option>
                     </select>
                   </label>
+                  <label className="setting-row">
+                    <Zap size={18} />
+                    <span>Perfil de risco</span>
+                    <select value={risk} onChange={(event) => setRisk(event.target.value as RiskProfile)}>
+                      <option value="conservative">Conservador</option>
+                      <option value="moderate">Moderado</option>
+                      <option value="aggressive">Agressivo</option>
+                    </select>
+                  </label>
                   <button
                     className="setting-row logout-row"
                     type="button"
@@ -623,8 +639,13 @@ export function DerivShell() {
                           <p>{result.summary}</p>
                           <div className="result-meta">
                             <span className={`mode-badge ${result.mode === "general" ? "general" : ""}`}>
-                              {result.mode === "general" ? "Modo geral" : activeAsset.symbol}
+                              {result.mode === "general" ? "Modo geral" : activeAsset.id === "auto" ? "Mercado (auto)" : activeAsset.symbol}
                             </span>
+                            {result.risk && (
+                              <span className={`risk-badge ${result.risk}`}>
+                                {result.risk === "conservative" ? "Conservador" : result.risk === "aggressive" ? "Agressivo" : "Moderado"}
+                              </span>
+                            )}
                             <span>
                               {result.provider.name}/{result.provider.model}
                             </span>

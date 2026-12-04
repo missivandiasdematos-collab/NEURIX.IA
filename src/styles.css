@@ -1259,6 +1259,29 @@ button,
   color: var(--blue);
 }
 
+.risk-badge {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line-bright);
+  font-weight: 600;
+  color: var(--muted-2);
+}
+
+.risk-badge.conservative {
+  border-color: rgba(114, 168, 255, 0.5);
+  color: var(--blue);
+}
+
+.risk-badge.moderate {
+  border-color: rgba(123, 224, 109, 0.5);
+  color: var(--green);
+}
+
+.risk-badge.aggressive {
+  border-color: rgba(242, 164, 59, 0.55);
+  color: var(--orange);
+}
+
 .simulated-badge {
   padding: 3px 9px;
   border-radius: 999px;
