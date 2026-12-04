@@ -168,6 +168,40 @@ export function toUniversalHandler(handler: ApiHandler) {
   };
 }
 
+export type WebHandler = (req: Request) => Promise<Response>;
+
+/** Handler web puro (Request -> Response) com try/catch: nunca deixa excecao escapar. */
+export function toWebHandler(handler: ApiHandler): WebHandler {
+  return async (req: Request): Promise<Response> => {
+    try {
+      return await handler(req);
+    } catch (err) {
+      return errorFromUnknown(err);
+    }
+  };
+}
+
+export type VercelHandler = ReturnType<typeof toUniversalHandler> & {
+  fetch: WebHandler;
+  GET: WebHandler;
+  POST: WebHandler;
+};
+
+/**
+ * Exportacao a prova de runtime: uma FUNCAO (cobre o bridge Node classico
+ * `handler(req,res)`) que tambem carrega `.fetch`/`.GET`/`.POST` web handlers
+ * (cobre o bridge Web/fluid, que detecta esses metodos). Assim o mesmo export
+ * funciona nos dois formatos de runtime da Vercel, sem ambiguidade.
+ */
+export function toVercelHandler(handler: ApiHandler): VercelHandler {
+  const web = toWebHandler(handler);
+  const universal = toUniversalHandler(handler) as VercelHandler;
+  universal.fetch = web;
+  universal.GET = web;
+  universal.POST = web;
+  return universal;
+}
+
 export function clientIp(req: Request): string {
   const forwarded = req.headers.get("x-forwarded-for");
   if (forwarded) return forwarded.split(",")[0]!.trim();

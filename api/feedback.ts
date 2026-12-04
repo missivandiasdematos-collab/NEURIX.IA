@@ -7,7 +7,7 @@ import {
   errorJson,
   json,
   readJson,
-  toUniversalHandler,
+  toVercelHandler,
   type ApiHandler,
 } from "../src/server/vercel-runtime";
 
@@ -40,4 +40,7 @@ export const handler: ApiHandler = async (req) => {
   return json({ ok: true, memory });
 };
 
-export default toUniversalHandler(handler);
+const vercelHandler = toVercelHandler(handler);
+export const GET = vercelHandler.GET;
+export const POST = vercelHandler.POST;
+export default vercelHandler;

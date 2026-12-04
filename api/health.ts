@@ -3,7 +3,7 @@ import { systemHealth } from "../src/server/ai/health";
 import { log } from "../src/server/ai/logger";
 import { buildRegistry, buildRoutePlan } from "../src/server/ai/registry";
 import { getMemoryConfig } from "../src/server/supabase";
-import { json, toUniversalHandler, type ApiHandler } from "../src/server/vercel-runtime";
+import { json, toVercelHandler, type ApiHandler } from "../src/server/vercel-runtime";
 
 /**
  * GET /api/health           -> status de configuracao (sem segredos, sem custo)
@@ -86,4 +86,7 @@ export const handler: ApiHandler = async (req) => {
   return json({ ...base, probe: { providers, memory } });
 };
 
-export default toUniversalHandler(handler);
+const vercelHandler = toVercelHandler(handler);
+export const GET = vercelHandler.GET;
+export const POST = vercelHandler.POST;
+export default vercelHandler;

@@ -239,3 +239,46 @@ test("universal: stream quebrado vira JSON de erro (nunca corpo vazio)", async (
   const data = JSON.parse(res.body) as { error: string };
   assert.ok(data.error.length > 0);
 });
+
+// ===== Formato de export a prova de runtime (Web/fluid + Node) =====
+import * as authModule from "../api/auth";
+import * as healthModule from "../api/health";
+import * as analyzeModule from "../api/analyze";
+import * as feedbackModule from "../api/feedback";
+
+test("exports: cada API expoe GET/POST web e default com .fetch", () => {
+  for (const mod of [authModule, healthModule, analyzeModule, feedbackModule]) {
+    assert.equal(typeof mod.GET, "function");
+    assert.equal(typeof mod.POST, "function");
+    assert.equal(typeof mod.default, "function");
+    assert.equal(typeof (mod.default as { fetch: unknown }).fetch, "function");
+  }
+});
+
+test("exports: GET web handler devolve Response JSON (caminho Web/fluid)", async () => {
+  const out = await authModule.GET(new Request("http://local/api/auth"));
+  assert.ok(out instanceof Response);
+  assert.equal(out.status, 200);
+  const data = (await out.json()) as { gateEnabled: boolean };
+  assert.equal(typeof data.gateEnabled, "boolean");
+});
+
+test("exports: default.fetch devolve Response (bridge Web usa .fetch)", async () => {
+  const fn = healthModule.default as unknown as { fetch: (r: Request) => Promise<Response> };
+  const out = await fn.fetch(new Request("http://local/api/health"));
+  assert.ok(out instanceof Response);
+  assert.equal(out.status, 200);
+  assert.ok(((await out.json()) as { ok: boolean }).ok === true);
+});
+
+test("exports: POST analyze sem token -> 401 JSON (nunca excecao)", async () => {
+  process.env.VERCEL_ENV = "production";
+  process.env.ACCESS_SECRET = "xFnS7tsAgw727HAd";
+  process.env.PRIVATE_ACCESS_CODE_HASHES = "17425cbaecef9c42ecc8d07c9ca7d4cecde9e1104a471e491492174e6bd7d647";
+  const out = await analyzeModule.POST(new Request("http://local/api/analyze", { method: "POST", body: "{}" }));
+  assert.equal(out.status, 401);
+  assert.ok(((await out.json()) as { error: string }).error.length > 0);
+  delete process.env.VERCEL_ENV;
+  delete process.env.ACCESS_SECRET;
+  delete process.env.PRIVATE_ACCESS_CODE_HASHES;
+});
