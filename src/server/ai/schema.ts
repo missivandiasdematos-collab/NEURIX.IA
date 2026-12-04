@@ -1,0 +1,123 @@
+import type { AiIndicators, AnalysisMode, Decision } from "../../types";
+import { NEUTRAL_DECISION } from "../../types";
+import { parseError } from "./errors";
+
+export interface RawAiAnalysis {
+  decision: Decision;
+  confidence: number;
+  summary: string;
+  reasons: string[];
+  risks: string[];
+  indicators?: AiIndicators | null;
+  findings?: string[];
+  quality_ok?: boolean;
+}
+
+/** Extrai o primeiro objeto JSON de um texto, tolerando cercas de codigo. */
+export function extractJson(text: string): unknown {
+  let cleaned = text.trim();
+  cleaned = cleaned.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "");
+
+  const start = cleaned.indexOf("{");
+  if (start === -1) throw parseError("nenhum objeto JSON encontrado");
+  const end = cleaned.lastIndexOf("}");
+  if (end <= start) throw parseError("objeto JSON incompleto");
+
+  const candidate = cleaned.slice(start, end + 1);
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    throw parseError("JSON malformado");
+  }
+}
+
+function stripAccents(value: string): string {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+export function normalizeDecision(value: unknown): Decision | null {
+  if (typeof value !== "string") return null;
+  const v = stripAccents(value).toUpperCase().replace(/[_\-.]+/g, " ").trim();
+
+  if (["COMPRA", "BUY", "CALL", "LONG", "COMPRAR"].includes(v)) return "COMPRA";
+  if (["VENDA", "SELL", "PUT", "SHORT", "VENDER"].includes(v)) return "VENDA";
+  if (
+    ["NAO FAZER NADA", "NAO FAZER NADA!", "NEUTRO", "NEUTRAL", "HOLD", "WAIT", "AGUARDAR", "NENHUM", "NONE", "SKIP"].includes(v)
+  ) {
+    return NEUTRAL_DECISION;
+  }
+  return null;
+}
+
+function toStringArray(value: unknown, max: number): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0)
+    .slice(0, max);
+}
+
+function toIndicators(value: unknown): AiIndicators | null {
+  if (!value || typeof value !== "object") return null;
+  const source = value as Record<string, unknown>;
+  const result: AiIndicators = {};
+  for (const key of ["trend", "support", "resistance", "volatility", "pattern"] as const) {
+    const item = source[key];
+    if (typeof item === "string" && item.trim()) result[key] = item.trim().slice(0, 200);
+  }
+  return Object.keys(result).length > 0 ? result : null;
+}
+
+export function parseAnalysis(text: string, mode: AnalysisMode): RawAiAnalysis {
+  const data = extractJson(text);
+  if (!data || typeof data !== "object") throw parseError("raiz nao e objeto");
+  const obj = data as Record<string, unknown>;
+
+  const rawConfidence = typeof obj.confidence === "number" ? obj.confidence : Number(obj.confidence);
+  if (!Number.isFinite(rawConfidence)) throw parseError("confidence ausente ou nao numerica");
+  const confidence = Math.max(0, Math.min(100, Math.round(rawConfidence)));
+
+  const summary = typeof obj.summary === "string" ? obj.summary.trim().slice(0, 1200) : "";
+  const reasons = toStringArray(obj.reasons, 8);
+  const risks = toStringArray(obj.risks, 6);
+  const findings = toStringArray(obj.findings, 8);
+
+  let decision = normalizeDecision(obj.decision);
+  if (mode === "general") {
+    decision = NEUTRAL_DECISION;
+  } else if (!decision) {
+    throw parseError("decision ausente ou desconhecida");
+  }
+
+  if (!summary && reasons.length === 0 && findings.length === 0) {
+    throw parseError("sem summary, reasons ou findings");
+  }
+
+  const qualityOk = typeof obj.quality_ok === "boolean" ? obj.quality_ok : undefined;
+
+  return {
+    decision,
+    confidence,
+    summary: summary || "Analise visual concluida.",
+    reasons,
+    risks,
+    indicators: toIndicators(obj.indicators),
+    findings: mode === "general" ? findings : undefined,
+    quality_ok: qualityOk,
+  };
+}
+
+export interface VerifierParsed {
+  agree: boolean;
+  note?: string;
+}
+
+export function parseVerifier(text: string): VerifierParsed {
+  const data = extractJson(text);
+  if (!data || typeof data !== "object") throw parseError("verificador sem objeto");
+  const obj = data as Record<string, unknown>;
+  const agree = obj.agree === true || obj.agree === "true" || obj.approve === true;
+  const note = typeof obj.note === "string" ? obj.note.trim().slice(0, 400) : undefined;
+  return { agree, note };
+}

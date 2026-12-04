@@ -1,0 +1,185 @@
+import { randomUUID } from "node:crypto";
+import type { AnalyzeResponse, ProviderAttempt } from "../src/types";
+import { DISCLAIMER, NEUTRAL_DECISION } from "../src/types";
+import { authorizeRequest, getAccessConfig } from "../src/server/access";
+import { applyDecisionGate, gateSettings, validateAnalyzeRequest } from "../src/server/analysis-core";
+import { buildAnalystPrompt, buildVerifierPrompt } from "../src/server/ai/agents";
+import { AiError } from "../src/server/ai/errors";
+import { demoEnabled, verifierEnabled } from "../src/server/ai/health";
+import { log } from "../src/server/ai/logger";
+import { buildRegistry, buildRoutePlan } from "../src/server/ai/registry";
+import { runWithFallback } from "../src/server/ai/router";
+import { parseAnalysis, parseVerifier } from "../src/server/ai/schema";
+import { getMemoryConfig, saveAnalysis } from "../src/server/supabase";
+import {
+  ApiValidationError,
+  errorJson,
+  json,
+  readJson,
+  toUniversalHandler,
+  type ApiHandler,
+} from "../src/server/vercel-runtime";
+
+function buildDemoResponse(request: ReturnType<typeof validateAnalyzeRequest>, started: number): AnalyzeResponse {
+  const analyzedAt = Date.now();
+  return {
+    id: randomUUID(),
+    mode: request.mode,
+    decision: NEUTRAL_DECISION,
+    finalDecision: NEUTRAL_DECISION,
+    confidence: 0,
+    summary:
+      "MODO DEMONSTRACAO: nenhum provedor de IA real esta configurado neste ambiente. Esta resposta e simulada e nao le a imagem.",
+    reasons: [
+      "Fluxo completo demonstrado: upload, validacao, gate e resultado.",
+      "Configure GEMINI_API_KEY, GROQ_API_KEY ou OPENROUTER_API_KEY para analise real.",
+    ],
+    risks: ["Resposta simulada: nao use para nenhuma decisao real."],
+    indicators: null,
+    findings: request.mode === "general" ? ["Demonstracao do modo geral."] : undefined,
+    gateReasons: ["Modo demonstracao ativo: sinais reais bloqueados."],
+    provider: { name: "demo", model: "simulado" },
+    attempts: [],
+    verifier: null,
+    tookMs: analyzedAt - started,
+    capturedAt: request.capturedAt,
+    analyzedAt,
+    freshnessMs: analyzedAt - request.capturedAt,
+    memory: "off",
+    simulated: true,
+    disclaimer: DISCLAIMER,
+  };
+}
+
+export const handler: ApiHandler = async (req) => {
+  const started = Date.now();
+  const env = process.env;
+
+  if (req.method !== "POST") return errorJson("Metodo nao permitido.", 405, "METHOD");
+
+  const auth = authorizeRequest(req, getAccessConfig(env), env);
+  if (!auth.ok) return errorJson(auth.message, auth.status, "AUTH");
+
+  let request;
+  try {
+    request = validateAnalyzeRequest(await readJson(req, 4_600_000));
+  } catch (err) {
+    if (err instanceof ApiValidationError) return errorJson(err.message, 400, "BAD_REQUEST");
+    throw err;
+  }
+
+  const registry = buildRegistry(env);
+  if (registry.length === 0) {
+    if (demoEnabled(env)) {
+      log("analyze_demo", { mode: request.mode });
+      return json(buildDemoResponse(request, started));
+    }
+    return errorJson(
+      "Nenhum provedor de IA configurado. Defina GEMINI_API_KEY, GROQ_API_KEY ou OPENROUTER_API_KEY.",
+      503,
+      "NO_PROVIDERS",
+    );
+  }
+
+  const { system, prompt } = buildAnalystPrompt(request.mode, request.market, request.quality);
+  const plan = buildRoutePlan(env, registry);
+
+  let result;
+  let attempts: ProviderAttempt[];
+  try {
+    const routed = await runWithFallback(registry, plan, { system, prompt, image: request.image }, env);
+    result = routed.result;
+    attempts = routed.attempts;
+  } catch (err) {
+    if (err instanceof AiError) {
+      return json(
+        {
+          error: err.message,
+          code: err.code,
+          attempts: err.attempts ?? [],
+          disclaimer: DISCLAIMER,
+        },
+        err.status ?? 502,
+      );
+    }
+    throw err;
+  }
+
+  let raw;
+  try {
+    raw = parseAnalysis(result.text, request.mode);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Resposta invalida da IA.";
+    return json({ error: message, code: "PARSE", attempts, disclaimer: DISCLAIMER }, 502);
+  }
+
+  let verifier: AnalyzeResponse["verifier"] = null;
+  if (verifierEnabled(env) && request.mode === "market" && raw.decision !== NEUTRAL_DECISION) {
+    try {
+      const provider = registry.find((item) => item.name === result.provider)!;
+      const verifierPrompt = buildVerifierPrompt(raw);
+      const verdict = await provider.call({
+        ...verifierPrompt,
+        image: request.image,
+        model: result.model,
+        timeoutMs: Math.min(provider.timeoutMs, 20000),
+      });
+      const parsed = parseVerifier(verdict.text);
+      verifier = { ok: parsed.agree, note: parsed.note };
+    } catch (err) {
+      log("verifier_skip", { reason: err instanceof Error ? err.message.slice(0, 120) : "unknown" });
+      verifier = null;
+    }
+  }
+
+  const analyzedAt = Date.now();
+  const settings = gateSettings(env);
+  const gate = applyDecisionGate({
+    mode: request.mode,
+    raw,
+    quality: request.quality,
+    capturedAt: request.capturedAt,
+    analyzedAt,
+    maxAgeMs: settings.maxAgeMs,
+    minConfidence: settings.minConfidence,
+    verifierAgree: verifier?.ok ?? null,
+  });
+
+  const response: AnalyzeResponse = {
+    id: randomUUID(),
+    mode: request.mode,
+    decision: raw.decision,
+    finalDecision: gate.finalDecision,
+    confidence: raw.confidence,
+    summary: raw.summary,
+    reasons: raw.reasons,
+    risks: raw.risks,
+    indicators: raw.indicators ?? null,
+    findings: raw.findings,
+    gateReasons: gate.gateReasons,
+    provider: { name: result.provider, model: result.model },
+    attempts,
+    verifier,
+    tookMs: analyzedAt - started,
+    capturedAt: request.capturedAt,
+    analyzedAt,
+    freshnessMs: analyzedAt - request.capturedAt,
+    memory: "off",
+    disclaimer: DISCLAIMER,
+  };
+
+  response.memory = await saveAnalysis(getMemoryConfig(env), response);
+  log("analyze_ok", {
+    mode: request.mode,
+    provider: result.provider,
+    model: result.model,
+    decision: response.finalDecision,
+    blocked: gate.blocked,
+    ms: response.tookMs,
+    memory: response.memory,
+  });
+
+  return json(response);
+};
+
+export default toUniversalHandler(handler);

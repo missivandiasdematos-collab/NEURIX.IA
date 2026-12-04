@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { handler as authHandler } from "../api/auth";
+import { handler as analyzeHandler } from "../api/analyze";
+import { handler as feedbackHandler } from "../api/feedback";
+import { issueToken, sha256Hex, resetRateLimit } from "../src/server/access";
+
+const SECRET = "runtime-test-secret-32-characters!";
+const CODE = "CODIGO-TESTE";
+const HASH = sha256Hex(CODE);
+
+const ENV_KEYS = [
+  "NODE_ENV",
+  "VERCEL_ENV",
+  "ACCESS_SECRET",
+  "PRIVATE_ACCESS_CODE_HASHES",
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
+  "AI_GOOGLE_API_KEY",
+  "GROQ_API_KEY",
+  "AI_GROQ_API_KEY",
+  "OPENROUTER_API_KEY",
+  "AI_OPENROUTER_API_KEY",
+  "AI_DEMO_MODE",
+  "SUPABASE_URL",
+  "SUPABASE_SERVICE_ROLE_KEY",
+];
+
+let saved: Record<string, string | undefined> = {};
+
+before(() => {
+  saved = {};
+  for (const key of ENV_KEYS) {
+    saved[key] = process.env[key];
+    delete process.env[key];
+  }
+  process.env.NODE_ENV = "test";
+  resetRateLimit();
+});
+
+after(() => {
+  for (const key of ENV_KEYS) {
+    if (saved[key] === undefined) delete process.env[key];
+    else process.env[key] = saved[key];
+  }
+});
+
+function post(handler: (req: Request) => Promise<Response>, body: unknown, token?: string): Promise<Response> {
+  return handler(
+    new Request("http://local/api/x", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+const validPayload = {
+  mode: "market",
+  image: { data: "aGVsbG8=", mime: "image/png" },
+  market: { asset: "Bitcoin", symbol: "BTC" },
+  capturedAt: Date.now(),
+  quality: { width: 1280, height: 720, bytes: 200_000, score: 90 },
+};
+
+test("GET /api/auth devolve status sem segredos", async () => {
+  const res = await authHandler(new Request("http://local/api/auth"));
+  assert.equal(res.status, 200);
+  const data = (await res.json()) as Record<string, unknown>;
+  assert.equal(data.gateEnabled, false);
+  assert.deepEqual(data.providers, { google: false, groq: false, openrouter: false });
+  assert.equal("ACCESS_SECRET" in data, false);
+});
+
+test("login em dev sem gate devolve token aberto; com gate exige codigo certo", async () => {
+  const open = await post(authHandler, { action: "login", code: "" });
+  assert.equal(open.status, 200);
+
+  process.env.ACCESS_SECRET = SECRET;
+  process.env.PRIVATE_ACCESS_CODE_HASHES = HASH;
+
+  const wrong = await post(authHandler, { action: "login", code: "errado" });
+  assert.equal(wrong.status, 401);
+
+  const right = await post(authHandler, { action: "login", code: CODE });
+  assert.equal(right.status, 200);
+  const data = (await right.json()) as { token: string };
+  assert.ok(data.token.includes("."));
+
+  const verify = await post(authHandler, { action: "verify", token: data.token });
+  assert.equal(verify.status, 200);
+
+  delete process.env.ACCESS_SECRET;
+  delete process.env.PRIVATE_ACCESS_CODE_HASHES;
+});
+
+test("analyze exige token quando o gate esta ligado", async () => {
+  process.env.ACCESS_SECRET = SECRET;
+  process.env.PRIVATE_ACCESS_CODE_HASHES = HASH;
+
+  const denied = await post(analyzeHandler, validPayload);
+  assert.equal(denied.status, 401);
+
+  const token = issueToken(HASH, { hashes: [HASH], secret: SECRET, gateEnabled: true });
+  const noProviders = await post(analyzeHandler, validPayload, token);
+  assert.equal(noProviders.status, 503);
+  assert.equal(((await noProviders.json()) as { code: string }).code, "NO_PROVIDERS");
+
+  delete process.env.ACCESS_SECRET;
+  delete process.env.PRIVATE_ACCESS_CODE_HASHES;
+});
+
+test("analyze valida o payload antes de chamar IA", async () => {
+  const bad = await post(analyzeHandler, { ...validPayload, mode: "errado" });
+  assert.equal(bad.status, 400);
+  const badImage = await post(analyzeHandler, { ...validPayload, image: { data: "x", mime: "image/gif" } });
+  assert.equal(badImage.status, 400);
+});
+
+test("analyze em modo demo devolve resposta simulada e neutra", async () => {
+  process.env.AI_DEMO_MODE = "1";
+  const res = await post(analyzeHandler, validPayload);
+  assert.equal(res.status, 200);
+  const data = (await res.json()) as { finalDecision: string; simulated: boolean; provider: { name: string } };
+  assert.equal(data.finalDecision, "NAO FAZER NADA");
+  assert.equal(data.simulated, true);
+  assert.equal(data.provider.name, "demo");
+  delete process.env.AI_DEMO_MODE;
+});
+
+test("feedback valida campos e responde ok com memoria desligada", async () => {
+  const bad = await post(feedbackHandler, { analysisId: "abc", outcome: "talvez" });
+  assert.equal(bad.status, 400);
+
+  const ok = await post(feedbackHandler, {
+    analysisId: "123e4567-e89b-12d3-a456-426614174000",
+    outcome: "gain",
+  });
+  assert.equal(ok.status, 200);
+  const data = (await ok.json()) as { ok: boolean; memory: string };
+  assert.equal(data.ok, true);
+  assert.equal(data.memory, "off");
+});
+
+test("metodos errados devolvem 405", async () => {
+  const res = await analyzeHandler(new Request("http://local/api/analyze", { method: "GET" }));
+  assert.equal(res.status, 405);
+});
