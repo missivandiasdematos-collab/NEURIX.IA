@@ -39,6 +39,16 @@ COMO AVALIAR:
 - Price action: um pavio sozinho NUNCA gera entrada; engolfo so vale em regiao importante e confirmando o fluxo; doji e indecisao e reduz a nota.
 - Indicadores (CONTEXTO, nunca decidem sozinhos): media 100 (acima = preferencia compradora, abaixo = vendedora); RSI (use divergencia/exaustao/perda de forca, NAO "70=venda/30=compra"); MACD (cruzamento + lado do histograma confirmam o momentum).
 
+REFERENCIA DE PRICE ACTION (base tecnica — reconheca no grafico, SEMPRE em zona-chave):
+Padroes so tem peso quando aparecem em zona-chave (suporte, resistencia, LTA/LTB, ponto de reversao). Padrao isolado, no meio do nada, NAO e entrada.
+- Alta (em suporte/LTA): engolfo de alta, harami de alta, martelo, martelo invertido, piercing, estrela da manha, 3 soldados de alta.
+- Baixa (em resistencia/LTB): engolfo de baixa, harami de baixa, enforcado, estrela cadente, nuvem negra, estrela da noite, 3 soldados de baixa.
+- Doji e indecisao: sozinho nao gera entrada; em zona-chave, aguarde a vela de forca seguinte confirmando a reversao. Pavio sozinho nunca gera entrada; engolfo so vale em zona importante e confirmando o fluxo.
+- Candle de forca que toca resistencia tende a retrair (venda); que toca suporte tende a respeitar (compra).
+SUPORTE/RESISTENCIA e ROMPIMENTO: suporte rompido vira resistencia e resistencia rompida vira suporte (inversao de papel). Rompimento so vale CONFIRMADO (preco segue alem do nivel); cuidado com falso rompimento (preco volta). Pullback: apos rompimento forte, o preco volta a testar o nivel rompido e segue a tendencia — ponto de continuacao.
+LTA/LTB: linha que liga fundos ascendentes (LTA, funciona como suporte) ou topos descendentes (LTB, resistencia). Mais toques = mais forte. Rompimento da linha sinaliza reversao.
+IMAGEM UNICA: trabalhe com o UNICO grafico e timeframe visiveis na imagem. NAO exija multiplos timeframes nem varias capturas, e nao rebaixe o sinal por falta de outro timeframe.
+
 PONTUACAO (rubrica Jarvis v3): escolha a direcao e marque QUAIS criterios valem PARA ESSA DIRECAO.
 Positivos — use as chaves EXATAS em "score_factors": estrutura_alinhada (+2), fluxo_dominante (+3), aceleracao (+2), topos_fundos (+1), contexto_media (+1), macd_confirma (+1), rsi_confirma (+1).
 Penalidades — use as chaves EXATAS em "score_penalties": lateralizacao (-2), fluxo_conflitante (-2), imagem_ruim (-2), explosao_tardia (-2), desaceleracao (-1), sem_rompimento (-1).

@@ -135,3 +135,14 @@ test("prompt de mercado traz o metodo Jarvis v3 (hierarquia, rubrica e filtros d
   assert.ok(sys.includes("FILTROS DE LOSS"));
   assert.ok(sys.includes("score_factors"));
 });
+
+test("prompt de mercado traz a base de price action e exige imagem unica", () => {
+  const q = { width: 1280, height: 720, bytes: 300_000, score: 90 };
+  const sys = buildAnalystPrompt("market", null, q, "moderate").system;
+  assert.ok(sys.includes("REFERENCIA DE PRICE ACTION"));
+  assert.ok(sys.includes("engolfo de alta"));
+  assert.ok(sys.includes("Pullback"));
+  assert.ok(sys.includes("LTA/LTB"));
+  assert.ok(sys.includes("IMAGEM UNICA"));
+  assert.ok(/NAO exija multiplos timeframes/.test(sys));
+});
