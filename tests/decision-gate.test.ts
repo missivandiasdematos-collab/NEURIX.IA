@@ -182,3 +182,21 @@ test("prompt de mercado muda a postura conforme o perfil e foca no grafico", () 
   assert.ok(agressivo.includes("GRAFICO DE CANDLES"));
   assert.notEqual(conservador, agressivo);
 });
+
+test("prompt de mercado ignora conta/saldo e nunca suprime sinal por tamanho da banca", () => {
+  const q = { width: 1280, height: 720, bytes: 300_000, score: 90 };
+  const sys = buildAnalystPrompt("market", null, q, "moderate").system;
+  assert.ok(sys.includes("IGNORE"));
+  assert.ok(/saldo/i.test(sys));
+  assert.ok(/banca/i.test(sys));
+  assert.ok(/NUNCA influencia o sinal/i.test(sys));
+  // nao deve mais autorizar descrever conta/painel como foco da analise
+  assert.ok(!sys.includes("Pode manter observacoes do que ve na tela"));
+});
+
+test("prompt geral foca no grafico e nao descreve saldo/botoes", () => {
+  const q = { width: 1280, height: 720, bytes: 300_000, score: 90 };
+  const sys = buildAnalystPrompt("general", null, q).system;
+  assert.ok(/NAO descreva saldo/i.test(sys));
+  assert.ok(sys.includes("NAO gera sinal"));
+});

@@ -113,7 +113,7 @@ export function DerivShell() {
   const captureRef = useRef<() => void>(() => {});
 
   const [mode, setMode] = useState<AnalysisMode>(
-    () => (localStorage.getItem("neuryx:mode") === "general" ? "general" : "market"),
+    () => (localStorage.getItem("neuryx:analysis-mode") === "general" ? "general" : "market"),
   );
   const [assetName, setAssetName] = useState(() => localStorage.getItem("neuryx:asset") ?? "");
   const [timeframe, setTimeframe] = useState(() => localStorage.getItem("neuryx:timeframe") ?? "");
@@ -175,7 +175,7 @@ export function DerivShell() {
     localStorage.setItem("neuryx:timezone", timeZone);
     localStorage.setItem("neuryx:24h", String(use24h));
     localStorage.setItem("neuryx:risk", risk);
-    localStorage.setItem("neuryx:mode", mode);
+    localStorage.setItem("neuryx:analysis-mode", mode);
     localStorage.setItem("neuryx:asset", assetName);
     localStorage.setItem("neuryx:timeframe", timeframe);
   }, [timeZone, use24h, risk, mode, assetName, timeframe]);
@@ -439,7 +439,7 @@ export function DerivShell() {
                     aria-selected={mode === "market"}
                     onClick={() => { setMode("market"); setSidebarOpen(false); }}
                   >
-                    <BarChart3 size={16} /> Mercado
+                    <BarChart3 size={16} /> Sinal
                   </button>
                   <button
                     className={`mode-option ${mode === "general" ? "active" : ""}`}
@@ -448,7 +448,7 @@ export function DerivShell() {
                     aria-selected={mode === "general"}
                     onClick={() => { setMode("general"); setSidebarOpen(false); }}
                   >
-                    <Eye size={16} /> Geral
+                    <Eye size={16} /> Descrição
                   </button>
                 </div>
 
@@ -478,7 +478,7 @@ export function DerivShell() {
                   </div>
                 ) : (
                   <p className="field-hint mode-hint">
-                    Modo geral descreve a imagem, sem sinal de compra/venda.
+                    Descrição só descreve a imagem, <strong>não dá sinal</strong>. Para COMPRA/VENDA, use a aba <strong>Sinal</strong>.
                   </p>
                 )}
 
@@ -598,12 +598,24 @@ export function DerivShell() {
               <div className="hero-panel">
                 <div className="hero-content">
                   <div className="display-brand">
-                    <span className="hero-eyebrow">{mode === "general" ? "Analise geral" : `Mercado · ${assetLabel}`}</span>
+                    <span className="hero-eyebrow">{mode === "general" ? "Descrição · sem sinal" : `Sinal · ${assetLabel}`}</span>
                     <h1 className="display-title">Analise de grafico com IA</h1>
                     <p className="display-subtitle">
                       Envie um print do grafico ou use o Vision ao vivo. Perfil {RISK_LABEL[risk].toLowerCase()}.
                     </p>
                   </div>
+
+                  {mode === "general" && (
+                    <div className="mode-notice" role="alert">
+                      <AlertTriangle size={18} />
+                      <span>
+                        O modo <strong>Descrição</strong> não gera sinal de compra/venda.
+                      </span>
+                      <button type="button" className="mode-notice-action" onClick={() => setMode("market")}>
+                        Analisar o gráfico com sinal
+                      </button>
+                    </div>
+                  )}
 
                   <label
                     className={`upload-zone ${dragging ? "dragging" : ""}`}
@@ -703,7 +715,7 @@ export function DerivShell() {
                           <p>{result.summary}</p>
                           <div className="result-meta">
                             <span className={`mode-badge ${result.mode === "general" ? "general" : ""}`}>
-                              {result.mode === "general" ? "Modo geral" : assetLabel}
+                              {result.mode === "general" ? "Sem sinal" : assetLabel}
                             </span>
                             {result.risk && (
                               <span className={`risk-badge ${result.risk}`}>{RISK_LABEL[result.risk]}</span>

@@ -408,6 +408,52 @@ button,
   margin-top: 15px;
 }
 
+.mode-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: min(680px, 100%);
+  margin-bottom: 18px;
+  padding: 12px 16px;
+  border: 1px solid rgba(244, 166, 60, 0.45);
+  border-radius: 12px;
+  background: rgba(244, 166, 60, 0.1);
+  color: var(--orange);
+  font-size: 0.86rem;
+  box-shadow: var(--elev-1);
+}
+
+.mode-notice > svg {
+  flex: 0 0 auto;
+}
+
+.mode-notice > span {
+  flex: 1 1 auto;
+  color: #f0d9b8;
+}
+
+.mode-notice strong {
+  color: var(--orange);
+}
+
+.mode-notice-action {
+  flex: 0 0 auto;
+  padding: 8px 14px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, var(--green), var(--green-2));
+  color: var(--green-ink);
+  font-weight: 800;
+  font-size: 0.82rem;
+  cursor: pointer;
+  box-shadow: 0 4px 10px rgba(55, 180, 95, 0.3);
+  transition: filter 150ms ease;
+}
+
+.mode-notice-action:hover {
+  filter: brightness(1.08);
+}
+
 .divider {
   height: 1px;
   margin: 22px 0;
