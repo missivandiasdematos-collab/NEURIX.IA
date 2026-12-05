@@ -14,6 +14,8 @@ import {
   ShieldCheck,
   Timer,
   UploadCloud,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from "lucide-react";
@@ -39,6 +41,14 @@ import {
   sparklinePoints,
   type HistoryEntry,
 } from "../../lib/memory";
+import {
+  isSoundEnabled,
+  playCue,
+  playSignal,
+  setSoundEnabled,
+  startAnalyzing,
+  stopAnalyzing,
+} from "../../lib/sound";
 
 const pipelineMessages = [
   "Validando imagem...",
@@ -144,6 +154,14 @@ export function DerivShell() {
   const [feedbackBusy, setFeedbackBusy] = useState(false);
   const [healthResult, setHealthResult] = useState<HealthProbeResult | null>(null);
   const [probing, setProbing] = useState(false);
+  const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
+
+  function toggleSound() {
+    const next = !soundOn;
+    setSoundEnabled(next);
+    setSoundOn(next);
+    if (next) playCue("toggleOn");
+  }
 
   const stats = useMemo(() => accuracyStats(history), [history]);
   const riskStats = useMemo(() => accuracyByRisk(history), [history]);
@@ -185,6 +203,7 @@ export function DerivShell() {
       if (previewRef.current) URL.revokeObjectURL(previewRef.current);
       streamRef.current?.getTracks().forEach((track) => track.stop());
       if (messageTimerRef.current) window.clearInterval(messageTimerRef.current);
+      stopAnalyzing();
     };
   }, []);
 
@@ -203,6 +222,7 @@ export function DerivShell() {
       setResult(null);
       setQuality(prepared.quality);
       setPreview(prepared.previewUrl);
+      startAnalyzing();
 
       let messageIndex = 0;
       setAnalysisMessage(pipelineMessages[0]!);
@@ -229,9 +249,13 @@ export function DerivShell() {
         setResult(response);
         setHistory(pushHistory(response, isGeneral ? "Geral" : trimmedAsset || "Auto"));
         setAnalysisMessage(response.simulated ? "Demonstracao concluida" : "Analise concluida");
+        stopAnalyzing();
+        playSignal(response.finalDecision, response.mode);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Falha na analise. Tente novamente.");
         setAnalysisMessage("Erro na analise");
+        stopAnalyzing();
+        playCue("error");
       } finally {
         if (messageTimerRef.current) {
           window.clearInterval(messageTimerRef.current);
@@ -253,6 +277,7 @@ export function DerivShell() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Nao foi possivel processar a imagem.");
       setAnalysisMessage("Imagem recusada");
+      playCue("error");
     }
   }
 
@@ -269,6 +294,7 @@ export function DerivShell() {
       .then((prepared) => runAnalysis(prepared))
       .catch((err) => {
         setError(err instanceof Error ? err.message : "Falha ao capturar o quadro do Vision.");
+        playCue("error");
       });
   }, [runAnalysis]);
 
@@ -290,6 +316,7 @@ export function DerivShell() {
       if (videoRef.current) videoRef.current.srcObject = null;
       setVisionConnected(false);
       setAutoVision(false);
+      playCue("visionOff");
       return;
     }
 
@@ -301,6 +328,7 @@ export function DerivShell() {
         await videoRef.current.play().catch(() => undefined);
       }
       setVisionConnected(true);
+      playCue("visionOn");
       stream.getVideoTracks()[0]?.addEventListener("ended", () => {
         setVisionConnected(false);
         setAutoVision(false);
@@ -308,6 +336,7 @@ export function DerivShell() {
       });
     } catch {
       setError("Compartilhamento de tela cancelado ou indisponivel neste navegador.");
+      playCue("error");
     }
   }
 
@@ -317,6 +346,7 @@ export function DerivShell() {
     try {
       await sendFeedback(result.id, outcome).catch(() => undefined);
       setHistory(setOutcome(result.id, outcome));
+      playCue(outcome === "gain" ? "feedbackGain" : "feedbackLoss");
     } finally {
       setFeedbackBusy(false);
     }
@@ -332,9 +362,15 @@ export function DerivShell() {
     setProbing(true);
     setError(null);
     try {
-      setHealthResult(await probeHealth());
+      const probe = await probeHealth();
+      setHealthResult(probe);
+      const allOk =
+        Object.values(probe.probe?.providers ?? {}).every((p) => p.ok) &&
+        (probe.probe?.memory.enabled ? probe.probe.memory.ok : true);
+      playCue(allOk ? "success" : "error");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao testar os provedores.");
+      playCue("error");
     } finally {
       setProbing(false);
     }
@@ -411,6 +447,16 @@ export function DerivShell() {
                   <span className="time-zone">{timezoneCity} ({timezoneLabel})</span>
                 </span>
               </div>
+              <button
+                className={`menu-button sound-toggle ${soundOn ? "on" : "off"}`}
+                type="button"
+                aria-label={soundOn ? "Desativar sons" : "Ativar sons"}
+                aria-pressed={soundOn}
+                title={soundOn ? "Sons ativados — clique para silenciar" : "Sons desativados — clique para ativar"}
+                onClick={toggleSound}
+              >
+                {soundOn ? <Volume2 size={22} /> : <VolumeX size={22} />}
+              </button>
               <button
                 className="menu-button"
                 type="button"

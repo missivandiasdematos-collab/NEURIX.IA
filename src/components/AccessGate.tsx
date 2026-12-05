@@ -2,6 +2,7 @@ import { Eye, EyeOff, Lock, ShieldCheck } from "lucide-react";
 import { FormEvent, ReactNode, useCallback, useEffect, useState } from "react";
 import type { AuthStatus } from "../types";
 import { clearToken, fetchStatus, getToken, login, UNAUTHORIZED_EVENT, verifySession } from "../lib/analysis-api";
+import { playCue } from "../lib/sound";
 
 type GateState = "checking" | "locked" | "open";
 
@@ -55,8 +56,10 @@ export function AccessGate({ children }: { children: ReactNode }) {
       await login(code);
       setCode("");
       setState("open");
+      playCue("success");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao entrar.");
+      playCue("error");
     } finally {
       setBusy(false);
     }

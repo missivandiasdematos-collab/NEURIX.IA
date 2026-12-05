@@ -289,6 +289,16 @@ button,
   border-color: var(--line-2);
 }
 
+/* Botao de som: verde sutil quando ativo, apagado quando mudo. */
+.sound-toggle.on {
+  color: var(--green);
+  border-color: rgba(123, 224, 109, 0.35);
+}
+
+.sound-toggle.off {
+  color: var(--muted-2);
+}
+
 /* ===== Layout ===== */
 
 .main-grid {
