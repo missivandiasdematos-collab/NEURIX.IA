@@ -7,6 +7,12 @@ export interface RouterInput {
   system: string;
   prompt: string;
   image?: AiImage | null;
+  /**
+   * Valida o texto bruto retornado pelo provedor (ex.: parseAnalysis).
+   * Se lancar, a tentativa conta como falha e o router tenta o proximo
+   * provedor/modelo — em vez de devolver um JSON truncado como sucesso.
+   */
+  validate?: (text: string) => void;
 }
 
 export interface RouterOutput {
@@ -38,6 +44,9 @@ export async function runWithFallback(
     const attemptStart = now();
     try {
       const result = await provider.call({ ...input, model: entry.model, timeoutMs });
+      // Um HTTP 200 com JSON truncado/incompleto NAO e sucesso: valida antes
+      // de aceitar, para que o fallback entre em acao.
+      if (input.validate) input.validate(result.text);
       attempts.push({ provider: entry.provider, model: entry.model, ok: true, ms: now() - attemptStart });
       log("ai_attempt_ok", { provider: entry.provider, model: entry.model, ms: result.ms });
       return { result, attempts };

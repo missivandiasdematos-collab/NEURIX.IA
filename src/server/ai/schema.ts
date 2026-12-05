@@ -17,7 +17,68 @@ export interface RawAiAnalysis {
   scorePenalties?: string[];
 }
 
-/** Extrai o primeiro objeto JSON de um texto, tolerando cercas de codigo. */
+/**
+ * Tenta consertar um objeto JSON truncado (modelo atingiu o limite de tokens).
+ * Estratégia: varre o fragmento rastreando strings/escapes e a pilha de
+ * chaves/colchetes, guardando o último "ponto seguro" (antes de uma vírgula ou
+ * logo após um fechamento de container). Corta nesse ponto e fecha os containers
+ * abertos. Assim preservamos os campos completos do início (decision, confidence,
+ * score_factors...) e descartamos apenas o membro final incompleto.
+ * Retorna null se não houver nenhum membro completo para salvar.
+ */
+export function repairTruncatedJson(fragment: string): string | null {
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+  let safeIndex = -1;
+  let safeStack: string[] = [];
+
+  for (let i = 0; i < fragment.length; i++) {
+    const ch = fragment[i]!;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === "{" || ch === "[") {
+      stack.push(ch);
+      continue;
+    }
+    if (ch === "}" || ch === "]") {
+      stack.pop();
+      safeIndex = i + 1;
+      safeStack = stack.slice();
+      continue;
+    }
+    if (ch === ",") {
+      // Tudo antes desta vírgula é um membro completo.
+      safeIndex = i;
+      safeStack = stack.slice();
+    }
+  }
+
+  if (safeIndex <= 0) return null;
+  let prefix = fragment.slice(0, safeIndex).replace(/\s+$/, "");
+  if (prefix.endsWith(",")) prefix = prefix.slice(0, -1);
+  if (!prefix.startsWith("{")) return null;
+
+  let closers = "";
+  for (let i = safeStack.length - 1; i >= 0; i--) {
+    closers += safeStack[i] === "{" ? "}" : "]";
+  }
+  return prefix + closers;
+}
+
+/**
+ * Extrai o primeiro objeto JSON de um texto, tolerando cercas de codigo e
+ * respostas truncadas. Se o JSON veio completo, usa como está; se veio cortado
+ * (sem o "}" final), tenta consertar antes de desistir.
+ */
 export function extractJson(text: string): unknown {
   let cleaned = text.trim();
   cleaned = cleaned.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "");
@@ -25,14 +86,26 @@ export function extractJson(text: string): unknown {
   const start = cleaned.indexOf("{");
   if (start === -1) throw parseError("nenhum objeto JSON encontrado");
   const end = cleaned.lastIndexOf("}");
-  if (end <= start) throw parseError("objeto JSON incompleto");
 
-  const candidate = cleaned.slice(start, end + 1);
-  try {
-    return JSON.parse(candidate);
-  } catch {
-    throw parseError("JSON malformado");
+  if (end > start) {
+    try {
+      return JSON.parse(cleaned.slice(start, end + 1));
+    } catch {
+      /* caiu no reparo abaixo */
+    }
   }
+
+  const repaired = repairTruncatedJson(cleaned.slice(start));
+  if (repaired !== null) {
+    try {
+      return JSON.parse(repaired);
+    } catch {
+      /* reparo nao bastou */
+    }
+  }
+
+  if (end <= start) throw parseError("objeto JSON incompleto");
+  throw parseError("JSON malformado");
 }
 
 function stripAccents(value: string): string {

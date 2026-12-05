@@ -66,7 +66,7 @@ export function createGoogleProvider(env: NodeJS.ProcessEnv): AiProvider {
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: input.system }] },
             contents: [{ role: "user", parts }],
-            generationConfig: { temperature: 0.2, maxOutputTokens: 1400, responseMimeType: "application/json" },
+            generationConfig: { temperature: 0.2, maxOutputTokens: 2200, responseMimeType: "application/json" },
           }),
         },
         input.timeoutMs,
@@ -123,7 +123,9 @@ function createOpenAiCompatibleProvider(options: OpenAiCompatibleOptions): AiPro
           body: JSON.stringify({
             model: input.model,
             temperature: 0.2,
-            max_tokens: 1400,
+            // Folga para a leitura rica (4-8 reasons + score + indicators) sem
+            // truncar o JSON no meio — causa do erro "objeto JSON incompleto".
+            max_tokens: 2200,
             response_format: { type: "json_object" },
             messages: [
               { role: "system", content: input.system },

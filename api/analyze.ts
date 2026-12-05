@@ -91,7 +91,21 @@ export const handler: ApiHandler = async (req) => {
   let result;
   let attempts: ProviderAttempt[];
   try {
-    const routed = await runWithFallback(registry, plan, { system, prompt, image: request.image }, env);
+    const routed = await runWithFallback(
+      registry,
+      plan,
+      {
+        system,
+        prompt,
+        image: request.image,
+        // Se o modelo devolver JSON truncado/incompleto, esta validacao falha
+        // e o router tenta o proximo provedor automaticamente.
+        validate: (text) => {
+          parseAnalysis(text, request.mode);
+        },
+      },
+      env,
+    );
     result = routed.result;
     attempts = routed.attempts;
   } catch (err) {
