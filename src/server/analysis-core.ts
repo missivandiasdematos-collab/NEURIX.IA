@@ -1,4 +1,4 @@
-import type { AnalyzeRequest, CaptureSource, Decision, ImageQuality, RiskProfile } from "../types.js";
+import type { AnalyzeRequest, CaptureSource, Decision, ImageQuality, RiskProfile, ScoreBreakdown, ScoreItem } from "../types.js";
 import { NEUTRAL_DECISION } from "../types.js";
 import { ApiValidationError } from "./vercel-runtime.js";
 import { envNumber } from "./ai/providers.js";
@@ -10,6 +10,88 @@ export const RISK_MIN_CONFIDENCE: Record<RiskProfile, number> = {
   moderate: 58,
   aggressive: 48,
 };
+
+/** Nota minima (0-10) por perfil, conforme a escala do metodo Jarvis v3. */
+export const RISK_MIN_SCORE: Record<RiskProfile, number> = {
+  conservative: 7,
+  moderate: 6,
+  aggressive: 5,
+};
+
+/** Rubrica Jarvis v3 — pesos positivos (criterios a favor da direcao escolhida). */
+export const JARVIS_POSITIVE: Record<string, { label: string; points: number }> = {
+  estrutura_alinhada: { label: "Estrutura alinhada", points: 2 },
+  fluxo_dominante: { label: "Fluxo dominante", points: 3 },
+  aceleracao: { label: "Aceleração", points: 2 },
+  topos_fundos: { label: "Topos e fundos", points: 1 },
+  contexto_media: { label: "Contexto (média)", points: 1 },
+  macd_confirma: { label: "MACD confirma", points: 1 },
+  rsi_confirma: { label: "RSI confirma", points: 1 },
+};
+
+/** Rubrica Jarvis v3 — penalidades (filtros de LOSS). */
+export const JARVIS_PENALTY: Record<string, { label: string; points: number }> = {
+  lateralizacao: { label: "Lateralização", points: -2 },
+  fluxo_conflitante: { label: "Estrutura e fluxo brigando", points: -2 },
+  imagem_ruim: { label: "Imagem ruim", points: -2 },
+  explosao_tardia: { label: "Explosão tardia", points: -2 },
+  desaceleracao: { label: "Desaceleração", points: -1 },
+  sem_rompimento: { label: "Sem rompimento", points: -1 },
+};
+
+function normalizeKey(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+/**
+ * Calcula a nota 0-10 de forma DETERMINISTICA a partir das chaves marcadas pela IA.
+ * O servidor soma os pesos da rubrica (nao confia na aritmética do modelo),
+ * remove duplicadas/Chaves desconhecidas e limita o resultado a [0, 10].
+ */
+export function computeScore(factors: string[] = [], penalties: string[] = []): ScoreBreakdown {
+  const positives: ScoreItem[] = [];
+  const seenPositive = new Set<string>();
+  for (const rawKey of factors) {
+    const key = normalizeKey(rawKey);
+    const def = JARVIS_POSITIVE[key];
+    if (def && !seenPositive.has(key)) {
+      positives.push({ key, label: def.label, points: def.points });
+      seenPositive.add(key);
+    }
+  }
+
+  const pens: ScoreItem[] = [];
+  const seenPenalty = new Set<string>();
+  for (const rawKey of penalties) {
+    const key = normalizeKey(rawKey);
+    const def = JARVIS_PENALTY[key];
+    if (def && !seenPenalty.has(key)) {
+      pens.push({ key, label: def.label, points: def.points });
+      seenPenalty.add(key);
+    }
+  }
+
+  const sum =
+    positives.reduce((acc, item) => acc + item.points, 0) +
+    pens.reduce((acc, item) => acc + item.points, 0);
+  const total = Math.max(0, Math.min(10, sum));
+  return { positives, penalties: pens, total };
+}
+
+/** Categoria da nota conforme a escala do metodo Jarvis v3 (capitulo 15). */
+export function scoreCategory(score: number): string {
+  if (score >= 9) return "Excepcional";
+  if (score >= 8) return "Muito forte";
+  if (score >= 7) return "Boa oportunidade";
+  if (score >= 6) return "Moderado";
+  if (score >= 5) return "Muito fraco";
+  return "Não operar";
+}
 
 export function normalizeRisk(value: unknown): RiskProfile {
   return value === "conservative" || value === "aggressive" ? value : "moderate";
@@ -93,6 +175,9 @@ export interface GateInput {
   verifierAgree?: boolean | null;
   /** "upload" (print) nao bloqueia por validade; "vision" (ao vivo) bloqueia. */
   source?: CaptureSource;
+  /** Nota 0-10 (Jarvis v3). Quando ausente, a checagem de nota e ignorada. */
+  score?: number | null;
+  minScore?: number;
 }
 
 export interface GateOutput {
@@ -139,6 +224,15 @@ export function applyDecisionGate(input: GateInput): GateOutput {
     blocks.push(`Confianca ${raw.confidence}% abaixo do minimo exigido (${minConfidence}%).`);
   }
 
+  if (
+    typeof input.score === "number" &&
+    Number.isFinite(input.score) &&
+    typeof input.minScore === "number" &&
+    input.score < input.minScore
+  ) {
+    blocks.push(`Nota ${input.score}/10 abaixo do minimo do perfil (${input.minScore}/10).`);
+  }
+
   if (input.verifierAgree === false) {
     blocks.push("O agente verificador discordou da analise.");
   }
@@ -162,5 +256,6 @@ export function gateSettings(env: NodeJS.ProcessEnv = process.env, risk: RiskPro
   return {
     maxAgeMs: envNumber(env, "ANALYSIS_MAX_AGE_MS", 75000),
     minConfidence: envNumber(env, "DECISION_MIN_CONFIDENCE", RISK_MIN_CONFIDENCE[risk]),
+    minScore: envNumber(env, "DECISION_MIN_SCORE", RISK_MIN_SCORE[risk]),
   };
 }

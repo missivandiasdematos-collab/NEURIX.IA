@@ -712,6 +712,12 @@ export function DerivShell() {
                         <div className="decision-copy">
                           <span className="decision-eyebrow">Sinal</span>
                           <h2 className={decisionClass(result.finalDecision)}>{result.finalDecision}</h2>
+                          {typeof result.score === "number" && (
+                            <div className="score-note">
+                              <span className="score-note-value">{result.score}/10</span>
+                              {result.category && <span className="score-note-category">{result.category}</span>}
+                            </div>
+                          )}
                           <p>{result.summary}</p>
                           <div className="result-meta">
                             <span className={`mode-badge ${result.mode === "general" ? "general" : ""}`}>
@@ -737,6 +743,25 @@ export function DerivShell() {
                           ))}
                         </div>
                       )}
+
+                      {result.scoreBreakdown &&
+                        (result.scoreBreakdown.positives.length > 0 || result.scoreBreakdown.penalties.length > 0) && (
+                          <div className="result-section">
+                            <span className="result-section-title">Pontuação · método Jarvis</span>
+                            <div className="score-breakdown">
+                              {result.scoreBreakdown.positives.map((item) => (
+                                <span key={item.key} className="score-tag positive">
+                                  +{item.points} · {item.label}
+                                </span>
+                              ))}
+                              {result.scoreBreakdown.penalties.map((item) => (
+                                <span key={item.key} className="score-tag negative">
+                                  {item.points} · {item.label}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
 
                       {result.reasons.length > 0 && (
                         <div className="result-section">

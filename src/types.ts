@@ -58,6 +58,20 @@ export interface VerifierVerdict {
   note?: string;
 }
 
+/** Item da rubrica Jarvis v3 (criterio positivo ou penalidade). */
+export interface ScoreItem {
+  key: string;
+  label: string;
+  points: number;
+}
+
+/** Detalhamento da nota 0-10 calculada pelo metodo Jarvis v3. */
+export interface ScoreBreakdown {
+  positives: ScoreItem[];
+  penalties: ScoreItem[];
+  total: number;
+}
+
 export interface AnalyzeResponse {
   id: string;
   mode: AnalysisMode;
@@ -82,6 +96,11 @@ export interface AnalyzeResponse {
   memory: "saved" | "off" | "error";
   simulated?: boolean;
   risk?: RiskProfile;
+  /** Nota 0-10 do metodo Jarvis v3 (apenas modo mercado). */
+  score?: number | null;
+  scoreBreakdown?: ScoreBreakdown | null;
+  /** Categoria da nota (ex.: "Boa oportunidade", "Muito forte"). */
+  category?: string | null;
   disclaimer: string;
 }
 

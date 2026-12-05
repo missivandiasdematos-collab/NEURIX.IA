@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AnalyzeResponse, ProviderAttempt } from "../src/types.js";
 import { DISCLAIMER, NEUTRAL_DECISION } from "../src/types.js";
 import { authorizeRequest, getAccessConfig } from "../src/server/access.js";
-import { applyDecisionGate, gateSettings, validateAnalyzeRequest } from "../src/server/analysis-core.js";
+import { applyDecisionGate, computeScore, gateSettings, scoreCategory, validateAnalyzeRequest } from "../src/server/analysis-core.js";
 import { buildAnalystPrompt, buildVerifierPrompt } from "../src/server/ai/agents.js";
 import { AiError } from "../src/server/ai/errors.js";
 import { demoEnabled, verifierEnabled } from "../src/server/ai/health.js";
@@ -48,6 +48,9 @@ function buildDemoResponse(request: ReturnType<typeof validateAnalyzeRequest>, s
     memory: "off",
     simulated: true,
     risk: request.risk,
+    score: null,
+    scoreBreakdown: null,
+    category: null,
     disclaimer: DISCLAIMER,
   };
 }
@@ -135,6 +138,12 @@ export const handler: ApiHandler = async (req) => {
 
   const analyzedAt = Date.now();
   const settings = gateSettings(env, request.risk);
+
+  // Nota Jarvis v3: calculada no servidor a partir dos criterios marcados pela IA.
+  const scoreBreakdown = request.mode === "market" ? computeScore(raw.scoreFactors, raw.scorePenalties) : null;
+  const score = scoreBreakdown ? scoreBreakdown.total : null;
+  const category = score !== null ? scoreCategory(score) : null;
+
   const gate = applyDecisionGate({
     mode: request.mode,
     raw,
@@ -145,6 +154,8 @@ export const handler: ApiHandler = async (req) => {
     minConfidence: settings.minConfidence,
     verifierAgree: verifier?.ok ?? null,
     source: request.source,
+    score,
+    minScore: settings.minScore,
   });
 
   const response: AnalyzeResponse = {
@@ -168,6 +179,9 @@ export const handler: ApiHandler = async (req) => {
     freshnessMs: analyzedAt - request.capturedAt,
     memory: "off",
     risk: request.risk,
+    score,
+    scoreBreakdown,
+    category,
     disclaimer: DISCLAIMER,
   };
 

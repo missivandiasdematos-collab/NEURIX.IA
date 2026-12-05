@@ -16,6 +16,7 @@ export interface HistoryEntry {
   outcome?: FeedbackOutcome;
   simulated?: boolean;
   risk?: RiskProfile;
+  score?: number | null;
 }
 
 export function loadHistory(): HistoryEntry[] {
@@ -50,6 +51,7 @@ export function pushHistory(response: AnalyzeResponse, asset: string): HistoryEn
     model: response.provider.model,
     simulated: response.simulated,
     risk: response.risk,
+    score: response.score ?? null,
   };
   const entries = [entry, ...loadHistory().filter((item) => item.id !== entry.id)].slice(0, MAX_ENTRIES);
   persist(entries);

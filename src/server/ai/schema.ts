@@ -11,6 +11,10 @@ export interface RawAiAnalysis {
   indicators?: AiIndicators | null;
   findings?: string[];
   quality_ok?: boolean;
+  /** Chaves da rubrica Jarvis v3 marcadas pela IA (positivos a favor da direcao). */
+  scoreFactors?: string[];
+  /** Chaves de penalidade (filtros de LOSS) marcadas pela IA. */
+  scorePenalties?: string[];
 }
 
 /** Extrai o primeiro objeto JSON de um texto, tolerando cercas de codigo. */
@@ -82,6 +86,8 @@ export function parseAnalysis(text: string, mode: AnalysisMode): RawAiAnalysis {
   const reasons = toStringArray(obj.reasons, 8);
   const risks = toStringArray(obj.risks, 6);
   const findings = toStringArray(obj.findings, 8);
+  const scoreFactors = toStringArray(obj.score_factors, 12);
+  const scorePenalties = toStringArray(obj.score_penalties, 12);
 
   let decision = normalizeDecision(obj.decision);
   if (mode === "general") {
@@ -105,6 +111,8 @@ export function parseAnalysis(text: string, mode: AnalysisMode): RawAiAnalysis {
     indicators: toIndicators(obj.indicators),
     findings: mode === "general" ? findings : undefined,
     quality_ok: qualityOk,
+    scoreFactors: mode === "market" ? scoreFactors : undefined,
+    scorePenalties: mode === "market" ? scorePenalties : undefined,
   };
 }
 
