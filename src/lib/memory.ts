@@ -17,6 +17,7 @@ export interface HistoryEntry {
   simulated?: boolean;
   risk?: RiskProfile;
   score?: number | null;
+  feedbackSync?: "saved" | "off" | "error";
 }
 
 export function loadHistory(): HistoryEntry[] {
@@ -30,11 +31,12 @@ export function loadHistory(): HistoryEntry[] {
   }
 }
 
-function persist(entries: HistoryEntry[]): void {
+function persist(entries: HistoryEntry[]): boolean {
   try {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(entries.slice(0, MAX_ENTRIES)));
+    return true;
   } catch {
-    /* armazenamento indisponivel */
+    return false;
   }
 }
 
@@ -58,10 +60,9 @@ export function pushHistory(response: AnalyzeResponse, asset: string): HistoryEn
   return entries;
 }
 
-export function setOutcome(id: string, outcome: FeedbackOutcome): HistoryEntry[] {
-  const entries = loadHistory().map((entry) => (entry.id === id ? { ...entry, outcome } : entry));
-  persist(entries);
-  return entries;
+export function setOutcome(id: string, outcome: FeedbackOutcome, feedbackSync: "saved" | "off" | "error" = "off"): { entries: HistoryEntry[]; persisted: boolean } {
+  const entries = loadHistory().map((entry) => (entry.id === id ? { ...entry, outcome, feedbackSync } : entry));
+  return { entries, persisted: entries.some((entry) => entry.id === id) && persist(entries) };
 }
 
 export interface AccuracyStats {
@@ -75,7 +76,7 @@ export interface AccuracyStats {
 }
 
 export function accuracyStats(entries: HistoryEntry[]): AccuracyStats {
-  const rated = entries.filter((entry) => entry.outcome === "gain" || entry.outcome === "loss");
+  const rated = entries.filter((entry) => entry.mode === "market" && !entry.simulated && entry.finalDecision !== "NAO FAZER NADA" && (entry.outcome === "gain" || entry.outcome === "loss"));
   const gains = rated.filter((entry) => entry.outcome === "gain").length;
   const losses = rated.filter((entry) => entry.outcome === "loss").length;
 
@@ -110,7 +111,7 @@ const RISK_ORDER: RiskProfile[] = ["conservative", "moderate", "aggressive"];
 export function accuracyByRisk(entries: HistoryEntry[]): RiskAccuracy[] {
   return RISK_ORDER.map((risk) => {
     const rated = entries.filter(
-      (entry) => entry.risk === risk && (entry.outcome === "gain" || entry.outcome === "loss"),
+      (entry) => entry.mode === "market" && !entry.simulated && entry.finalDecision !== "NAO FAZER NADA" && entry.risk === risk && (entry.outcome === "gain" || entry.outcome === "loss"),
     );
     const gains = rated.filter((entry) => entry.outcome === "gain").length;
     return {

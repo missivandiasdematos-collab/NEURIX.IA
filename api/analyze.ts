@@ -9,7 +9,7 @@ import { demoEnabled, verifierEnabled } from "../src/server/ai/health.js";
 import { log } from "../src/server/ai/logger.js";
 import { buildRegistry, buildRoutePlan } from "../src/server/ai/registry.js";
 import { runWithFallback } from "../src/server/ai/router.js";
-import { parseAnalysis, parseVerifier } from "../src/server/ai/schema.js";
+import { parseCompleteAnalysis, parseVerifier } from "../src/server/ai/schema.js";
 import { getMemoryConfig, saveAnalysis } from "../src/server/supabase.js";
 import {
   ApiValidationError,
@@ -101,10 +101,10 @@ export const handler: ApiHandler = async (req) => {
         // Se o modelo devolver JSON truncado/incompleto, esta validacao falha
         // e o router tenta o proximo provedor automaticamente.
         validate: (text) => {
-          parseAnalysis(text, request.mode);
+          parseCompleteAnalysis(text, request.mode);
         },
       },
-      env,
+      { ...env, AI_TOTAL_DEADLINE_MS: String(Math.min(Number(env.AI_TOTAL_DEADLINE_MS) > 0 ? Number(env.AI_TOTAL_DEADLINE_MS) : 50000, 48000)) },
     );
     result = routed.result;
     attempts = routed.attempts;
@@ -125,28 +125,34 @@ export const handler: ApiHandler = async (req) => {
 
   let raw;
   try {
-    raw = parseAnalysis(result.text, request.mode);
+    raw = parseCompleteAnalysis(result.text, request.mode);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Resposta invalida da IA.";
     return json({ error: message, code: "PARSE", attempts, disclaimer: DISCLAIMER }, 502);
   }
 
   let verifier: AnalyzeResponse["verifier"] = null;
+  let verifierStatus: NonNullable<AnalyzeResponse["verifierStatus"]> = verifierEnabled(env) ? "not_needed" : "disabled";
   if (verifierEnabled(env) && request.mode === "market" && raw.decision !== NEUTRAL_DECISION) {
     try {
       const provider = registry.find((item) => item.name === result.provider)!;
       const verifierPrompt = buildVerifierPrompt(raw);
+      // Reserva 5s para persistencia e retorno antes do limite da funcao.
+      const remaining = 55_000 - (Date.now() - started);
+      if (remaining < 1000) throw new Error("Tempo insuficiente para verificar");
       const verdict = await provider.call({
         ...verifierPrompt,
         image: request.image,
         model: result.model,
-        timeoutMs: Math.min(provider.timeoutMs, 20000),
+        timeoutMs: Math.min(provider.timeoutMs, 8000, remaining),
       });
       const parsed = parseVerifier(verdict.text);
       verifier = { ok: parsed.agree, note: parsed.note };
+      verifierStatus = parsed.agree ? "agreed" : "disagreed";
     } catch (err) {
       log("verifier_skip", { reason: err instanceof Error ? err.message.slice(0, 120) : "unknown" });
       verifier = null;
+      verifierStatus = "unavailable";
     }
   }
 
@@ -187,6 +193,9 @@ export const handler: ApiHandler = async (req) => {
     provider: { name: result.provider, model: result.model },
     attempts,
     verifier,
+    verifierStatus,
+    source: request.source,
+    maxAgeMs: settings.maxAgeMs,
     tookMs: analyzedAt - started,
     capturedAt: request.capturedAt,
     analyzedAt,

@@ -247,7 +247,7 @@ export function applyDecisionGate(input: GateInput): GateOutput {
 
   return {
     finalDecision: raw.decision,
-    gateReasons: ["Sinal liberado: confianca, qualidade, validade e verificacao dentro dos limites."],
+    gateReasons: ["Sinal liberado pelos filtros aplicados. Consulte o estado do verificador separadamente."],
     blocked: false,
   };
 }

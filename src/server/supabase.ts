@@ -84,7 +84,7 @@ export async function saveFeedback(
   try {
     const res = await supabaseFetch(config, `neuryx_analyses?id=eq.${encodeURIComponent(analysisId)}`, {
       method: "PATCH",
-      headers: { prefer: "return=minimal" },
+      headers: { prefer: "return=representation" },
       body: JSON.stringify({
         feedback: outcome,
         feedback_note: note?.slice(0, 500) ?? null,
@@ -95,6 +95,8 @@ export async function saveFeedback(
       log("memory_feedback_fail", { status: res.status });
       return "error";
     }
+    const rows: unknown = await res.json();
+    if (!Array.isArray(rows) || rows.length === 0) return "error";
     return "saved";
   } catch (err) {
     log("memory_feedback_error", { reason: err instanceof Error ? err.message.slice(0, 120) : "unknown" });

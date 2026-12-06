@@ -12,3 +12,6 @@ pnpm-debug.log*
 Thumbs.db
 
 .vercel
+
+# Prints e resultados locais de avaliação (podem conter dados sensíveis)
+/evaluation-data/

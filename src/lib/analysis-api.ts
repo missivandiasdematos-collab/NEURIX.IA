@@ -94,7 +94,7 @@ export async function analyze(payload: AnalyzeRequest): Promise<AnalyzeResponse>
   return (await response.json()) as AnalyzeResponse;
 }
 
-export async function sendFeedback(analysisId: string, outcome: FeedbackOutcome, note?: string): Promise<void> {
+export async function sendFeedback(analysisId: string, outcome: FeedbackOutcome, note?: string): Promise<"saved" | "off" | "error"> {
   const response = await fetch("/api/feedback", {
     method: "POST",
     headers: { "content-type": "application/json", ...authHeaders() },
@@ -102,6 +102,8 @@ export async function sendFeedback(analysisId: string, outcome: FeedbackOutcome,
   });
   handleUnauthorized(response);
   if (!response.ok) throw new Error(await parseError(response));
+  const data = (await response.json()) as { memory?: string };
+  return data.memory === "saved" || data.memory === "off" ? data.memory : "error";
 }
 
 export interface PreparedImage {

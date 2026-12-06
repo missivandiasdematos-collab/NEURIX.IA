@@ -189,16 +189,49 @@ export function parseAnalysis(text: string, mode: AnalysisMode): RawAiAnalysis {
   };
 }
 
+/** Analises operacionais exigem JSON integral e campos essenciais completos.
+ * Reparar fragmentos e util para diagnostico, mas nao prova que riscos ou
+ * penalidades nao foram cortados. Na duvida o router tenta outro modelo. */
+function extractCompleteJson(text: string): Record<string, unknown> {
+  const cleaned = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "");
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  let data: unknown;
+  try {
+    if (start < 0 || end <= start) throw new Error("incompleto");
+    data = JSON.parse(cleaned.slice(start, end + 1));
+  } catch {
+    throw parseError("JSON incompleto ou malformado");
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw parseError("raiz nao e objeto");
+  return data as Record<string, unknown>;
+}
+
+export function parseCompleteAnalysis(text: string, mode: AnalysisMode): RawAiAnalysis {
+  const obj = extractCompleteJson(text);
+  const strings = (value: unknown) => Array.isArray(value) && value.every((item) => typeof item === "string" && item.trim().length > 0);
+  if (!((typeof obj.confidence === "number" && Number.isFinite(obj.confidence)) || (typeof obj.confidence === "string" && obj.confidence.trim() !== "" && Number.isFinite(Number(obj.confidence))))) throw parseError("confidence ausente");
+  if (typeof obj.quality_ok !== "boolean") throw parseError("quality_ok ausente");
+  if (typeof obj.summary !== "string" || !obj.summary.trim()) throw parseError("summary ausente");
+  if (!strings(obj.risks) || (obj.risks as unknown[]).length === 0) throw parseError("riscos ausentes ou incompletos");
+  if (mode === "market") {
+    if (!strings(obj.score_factors) || !strings(obj.score_penalties)) throw parseError("criterios da nota ausentes");
+    if (!strings(obj.reasons) || (obj.reasons as unknown[]).length === 0) throw parseError("leitura tecnica ausente");
+  } else if (!strings(obj.findings) || (obj.findings as unknown[]).length === 0) {
+    throw parseError("observacoes ausentes");
+  }
+  return parseAnalysis(text, mode);
+}
+
 export interface VerifierParsed {
   agree: boolean;
   note?: string;
 }
 
 export function parseVerifier(text: string): VerifierParsed {
-  const data = extractJson(text);
-  if (!data || typeof data !== "object") throw parseError("verificador sem objeto");
-  const obj = data as Record<string, unknown>;
-  const agree = obj.agree === true || obj.agree === "true" || obj.approve === true;
+  const obj = extractCompleteJson(text);
+  if (typeof obj.agree !== "boolean") throw parseError("verificador sem decisao valida");
+  const agree = obj.agree;
   const note = typeof obj.note === "string" ? obj.note.trim().slice(0, 400) : undefined;
   return { agree, note };
 }

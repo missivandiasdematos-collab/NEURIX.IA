@@ -50,16 +50,6 @@ import {
   stopAnalyzing,
 } from "../../lib/sound";
 
-const pipelineMessages = [
-  "Validando imagem...",
-  "Enviando para a IA...",
-  "Lendo o grafico de candles...",
-  "Analisando tendencia e momentum...",
-  "Mapeando suportes e resistencias...",
-  "Calculando confluencias...",
-  "Aplicando porta de decisao...",
-];
-
 const AUTO_VISION_INTERVAL_MS = 25_000;
 
 const TIMEZONE_CITIES: Record<string, string> = {
@@ -119,7 +109,6 @@ export function DerivShell() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewRef = useRef<string | null>(null);
   const analyzingRef = useRef(false);
-  const messageTimerRef = useRef<number | null>(null);
   const captureRef = useRef<() => void>(() => {});
 
   const [mode, setMode] = useState<AnalysisMode>(
@@ -150,8 +139,11 @@ export function DerivShell() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [splashReady, setSplashReady] = useState(false);
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
+  const [historyExpanded, setHistoryExpanded] = useState(false);
   const [status, setStatus] = useState<AuthStatus | null>(null);
-  const [feedbackBusy, setFeedbackBusy] = useState(false);
+  const [feedbackBusy, setFeedbackBusy] = useState<string | null>(null);
+  const [feedbackNotice, setFeedbackNotice] = useState("");
+  const [nextCaptureAt, setNextCaptureAt] = useState<number | null>(null);
   const [healthResult, setHealthResult] = useState<HealthProbeResult | null>(null);
   const [probing, setProbing] = useState(false);
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
@@ -202,7 +194,6 @@ export function DerivShell() {
     return () => {
       if (previewRef.current) URL.revokeObjectURL(previewRef.current);
       streamRef.current?.getTracks().forEach((track) => track.stop());
-      if (messageTimerRef.current) window.clearInterval(messageTimerRef.current);
       stopAnalyzing();
     };
   }, []);
@@ -224,12 +215,7 @@ export function DerivShell() {
       setPreview(prepared.previewUrl);
       startAnalyzing();
 
-      let messageIndex = 0;
-      setAnalysisMessage(pipelineMessages[0]!);
-      messageTimerRef.current = window.setInterval(() => {
-        messageIndex = Math.min(messageIndex + 1, pipelineMessages.length - 1);
-        setAnalysisMessage(pipelineMessages[messageIndex]!);
-      }, 1600);
+      setAnalysisMessage("Enviando imagem e aguardando resposta da IA...");
 
       try {
         const isGeneral = mode === "general";
@@ -257,10 +243,6 @@ export function DerivShell() {
         stopAnalyzing();
         playCue("error");
       } finally {
-        if (messageTimerRef.current) {
-          window.clearInterval(messageTimerRef.current);
-          messageTimerRef.current = null;
-        }
         analyzingRef.current = false;
         setIsAnalyzing(false);
       }
@@ -303,8 +285,12 @@ export function DerivShell() {
   }, [captureVision]);
 
   useEffect(() => {
-    if (!visionConnected || !autoVision) return;
-    const interval = window.setInterval(() => captureRef.current(), AUTO_VISION_INTERVAL_MS);
+    if (!visionConnected || !autoVision) { setNextCaptureAt(null); return; }
+    setNextCaptureAt(Date.now() + AUTO_VISION_INTERVAL_MS);
+    const interval = window.setInterval(() => {
+      captureRef.current();
+      setNextCaptureAt(Date.now() + AUTO_VISION_INTERVAL_MS);
+    }, AUTO_VISION_INTERVAL_MS);
     return () => window.clearInterval(interval);
   }, [visionConnected, autoVision]);
 
@@ -340,16 +326,25 @@ export function DerivShell() {
     }
   }
 
-  async function handleFeedback(outcome: FeedbackOutcome) {
-    if (!result || feedbackBusy || currentOutcome) return;
-    setFeedbackBusy(true);
+  async function handleFeedback(id: string, outcome: FeedbackOutcome) {
+    if (feedbackBusy) return;
+    setFeedbackBusy(id);
+    setFeedbackNotice("");
+    let sync: "saved" | "off" | "error" = "error";
     try {
-      await sendFeedback(result.id, outcome).catch(() => undefined);
-      setHistory(setOutcome(result.id, outcome));
-      playCue(outcome === "gain" ? "feedbackGain" : "feedbackLoss");
-    } finally {
-      setFeedbackBusy(false);
+      sync = await sendFeedback(id, outcome);
+    } catch {
+      sync = "error";
     }
+    const saved = setOutcome(id, outcome, sync);
+    setHistory(saved.entries);
+    setFeedbackNotice(!saved.persisted
+      ? sync === "saved" ? "Avaliação salva na nuvem; armazenamento local indisponível." : "Não foi possível salvar a avaliação neste aparelho nem confirmar na nuvem."
+      : sync === "saved" ? "Avaliação salva neste aparelho e sincronizada na nuvem."
+      : sync === "off" ? "Avaliação salva apenas neste aparelho; memória na nuvem desativada."
+      : "Avaliação salva neste aparelho; sincronização com a nuvem falhou. Você pode tentar de novo no histórico.");
+    playCue(outcome === "gain" ? "feedbackGain" : outcome === "loss" ? "feedbackLoss" : "success");
+    setFeedbackBusy(null);
   }
 
   function handleLogout() {
@@ -603,12 +598,12 @@ export function DerivShell() {
                 )}
               </div>
 
-              <section className="memory-panel" aria-label="Memoria evolutiva">
-                <h2 className="memory-title">Memoria Evolutiva</h2>
+              <section className="memory-panel" aria-label="Histórico e desempenho">
+                <h2 className="memory-title">Histórico e desempenho</h2>
                 <p className="memory-caption">
                   {stats.rated > 0
-                    ? `Precisao real (${stats.rated} avaliada${stats.rated > 1 ? "s" : ""})`
-                    : "Avalie analises para medir a precisao"}
+                    ? `Avaliações neste aparelho (${stats.rated})`
+                    : "Avalie análises para acompanhar resultados"}
                 </p>
                 <div className="memory-row">
                   <strong className="memory-value">
@@ -626,6 +621,7 @@ export function DerivShell() {
                   {stats.gains} acerto{stats.gains === 1 ? "" : "s"} · {stats.losses} erro{stats.losses === 1 ? "" : "s"} ·{" "}
                   {stats.total} analise{stats.total === 1 ? "" : "s"}
                 </p>
+                {stats.rated > 0 && stats.rated < 30 && <p className="field-hint">Amostra pequena: o percentual ainda é instável.</p>}
                 <div className="memory-risk-list" aria-label="Precisao por perfil de risco">
                   {riskStats.map((row) => (
                     <div key={row.risk} className={`memory-risk-row ${row.risk}`}>
@@ -719,7 +715,7 @@ export function DerivShell() {
                       </button>
                       <label className="setting-row auto-vision-row">
                         <Zap size={17} />
-                        <span>Auto-analise a cada 25s</span>
+                        <span>Autoanálise a cada 25s{nextCaptureAt ? ` · próxima em ${Math.max(0, Math.ceil((nextCaptureAt - now.getTime()) / 1000))}s` : ""}</span>
                         <input
                           type="checkbox"
                           checked={autoVision}
@@ -733,7 +729,7 @@ export function DerivShell() {
                     <span className="lock-icon">
                       <Lock size={15} />
                     </span>
-                    Analise privada: a imagem vai direto da sua sessao para a IA, sem armazenamento publico
+                    A captura é enviada ao provedor de IA para análise. Prefira compartilhar apenas o gráfico.
                   </div>
 
                   {result && (
@@ -774,10 +770,20 @@ export function DerivShell() {
                             )}
                             <span>{result.provider.name}/{result.provider.model}</span>
                             <span>{(result.tookMs / 1000).toFixed(1)}s</span>
+                            <span>Análise às {formatTime(result.analyzedAt)}</span>
                             {result.simulated && <span className="simulated-badge">SIMULADO</span>}
                           </div>
                         </div>
                       </div>
+
+                      <div className={`freshness-banner ${result.source === "vision" && now.getTime() - result.capturedAt > (result.maxAgeMs ?? 75000) ? "stale" : ""}`}>
+                        {result.source === "vision" ? (
+                          <>Captura ao vivo há {Math.max(0, Math.floor((now.getTime() - result.capturedAt) / 1000))}s
+                            {now.getTime() - result.capturedAt > (result.maxAgeMs ?? 75000) ? " · Leitura antiga: atualize antes de usar." : " · O mercado pode mudar a qualquer momento."}</>
+                        ) : <>Print enviado · Não é possível confirmar a idade real do gráfico.</>}
+                        {visionConnected && <button type="button" disabled={isAnalyzing} onClick={captureVision}>Atualizar análise</button>}
+                      </div>
+                      <p className="confidence-note">Confiança é a estimativa da IA sobre a leitura, não uma probabilidade comprovada de acerto.</p>
 
                       {result.indicators && Object.keys(result.indicators).length > 0 && (
                         <div className="indicators-grid">
@@ -865,39 +871,21 @@ export function DerivShell() {
                         </div>
                       )}
 
-                      {result.verifier && (
-                        <p className="verifier-note">
-                          Verificador: {result.verifier.ok ? "concordou" : "discordou"}
-                          {result.verifier.note ? ` — ${result.verifier.note}` : ""}
-                        </p>
-                      )}
-
+                      <p className="verifier-note">
+                        Verificação: {result.verifierStatus === "agreed" ? "concordou" : result.verifierStatus === "disagreed" ? "discordou" : result.verifierStatus === "unavailable" ? "indisponível" : result.verifierStatus === "disabled" ? "desativada" : result.verifierStatus === "not_needed" ? "não realizada para este resultado" : result.verifier ? (result.verifier.ok ? "concordou" : "discordou") : "não informada"}
+                        {result.verifier ? " · mesmo modelo da análise" : ""}
+                        {result.verifier?.note ? ` — ${result.verifier.note}` : ""}
+                      </p>
+                      <p className="verifier-note">Memória da análise: {result.memory === "saved" ? "salva na nuvem" : result.memory === "off" ? "somente neste aparelho" : "falha na nuvem; histórico local"}.</p>
                       <div className="feedback-actions">
-                        <span className="feedback-question">A analise acertou?</span>
-                        <button
-                          className={`feedback-button ${currentOutcome === "gain" ? "selected" : ""}`}
-                          type="button"
-                          disabled={feedbackBusy || Boolean(currentOutcome)}
-                          onClick={() => void handleFeedback("gain")}
-                        >
-                          <Check className="feedback-icon" size={17} />
-                          Acertou
-                        </button>
-                        <button
-                          className={`feedback-button ${currentOutcome === "loss" ? "selected loss" : ""}`}
-                          type="button"
-                          disabled={feedbackBusy || Boolean(currentOutcome)}
-                          onClick={() => void handleFeedback("loss")}
-                        >
-                          <X className="feedback-icon" size={17} />
-                          Errou
-                        </button>
-                        {currentOutcome && (
-                          <span className="feedback-saved">
-                            Registrado: {currentOutcome === "gain" ? "acerto" : "erro"}
-                          </span>
-                        )}
+                        <span className="feedback-question">Como foi o resultado?</span>
+                        {([ ["gain", "Acertou"], ["loss", "Errou"], ["skip", "Não operei"] ] as const).map(([outcome, label]) => (
+                          <button key={outcome} className={`feedback-button ${currentOutcome === outcome ? "selected" : ""}`} type="button"
+                            disabled={Boolean(feedbackBusy)} onClick={() => void handleFeedback(result.id, outcome)}>{label}</button>
+                        ))}
+                        {currentOutcome && <span className="feedback-saved">Você pode corrigir a avaliação.</span>}
                       </div>
+                      {feedbackNotice && <p className="feedback-notice" role="status">{feedbackNotice}</p>}
 
                       <p className="disclaimer">{result.disclaimer}</p>
                     </section>
@@ -975,8 +963,9 @@ export function DerivShell() {
                     <HistoryIcon size={18} />
                     Historico recente
                   </h2>
+                  {feedbackNotice && <p className="feedback-notice" role="status">{feedbackNotice}</p>}
                   <ul className="history-list">
-                    {history.slice(0, 8).map((entry) => (
+                    {history.slice(0, historyExpanded ? 60 : 8).map((entry) => (
                       <li key={entry.id} className="history-item">
                         <span className="history-time">{formatTime(entry.at)}</span>
                         <span className="history-asset">{entry.asset}</span>
@@ -985,11 +974,18 @@ export function DerivShell() {
                         </span>
                         <span className="history-confidence">{entry.confidence}%</span>
                         <span className="history-outcome">
-                          {entry.outcome === "gain" ? "✓ acerto" : entry.outcome === "loss" ? "✗ erro" : "—"}
+                          {entry.outcome === "gain" ? "✓ acerto" : entry.outcome === "loss" ? "✗ erro" : entry.outcome === "skip" ? "não operou" : "sem avaliação"}
+                          {entry.feedbackSync === "saved" ? " · nuvem" : entry.feedbackSync === "error" ? " · sincronização pendente" : entry.outcome ? " · local" : ""}
                         </span>
+                        <div className="history-actions" aria-label="Avaliar análise anterior">
+                          {([ ["gain", "Acertou"], ["loss", "Errou"], ["skip", "Não operei"] ] as const).map(([outcome, label]) => (
+                            <button key={outcome} type="button" disabled={Boolean(feedbackBusy)} aria-pressed={entry.outcome === outcome} onClick={() => void handleFeedback(entry.id, outcome)}>{label}</button>
+                          ))}
+                        </div>
                       </li>
                     ))}
                   </ul>
+                  {history.length > 8 && <button className="history-expand" type="button" onClick={() => setHistoryExpanded((value) => !value)}>{historyExpanded ? "Mostrar menos" : `Ver todas as ${history.length} análises`}</button>}
                 </section>
               )}
             </section>

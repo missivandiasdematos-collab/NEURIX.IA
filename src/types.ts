@@ -89,6 +89,9 @@ export interface AnalyzeResponse {
   provider: { name: string; model: string };
   attempts: ProviderAttempt[];
   verifier?: VerifierVerdict | null;
+  verifierStatus?: "agreed" | "disagreed" | "unavailable" | "disabled" | "not_needed";
+  source?: CaptureSource;
+  maxAgeMs?: number;
   tookMs: number;
   capturedAt: number;
   analyzedAt: number;
