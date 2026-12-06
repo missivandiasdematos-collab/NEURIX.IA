@@ -110,6 +110,7 @@ export function DerivShell() {
   const previewRef = useRef<string | null>(null);
   const analyzingRef = useRef(false);
   const captureRef = useRef<() => void>(() => {});
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
 
   const [mode, setMode] = useState<AnalysisMode>(
     () => (localStorage.getItem("neuryx:analysis-mode") === "general" ? "general" : "market"),
@@ -371,14 +372,19 @@ export function DerivShell() {
     }
   }
 
+  const closeSidebar = useCallback(() => {
+    setSidebarOpen(false);
+    menuButtonRef.current?.focus();
+  }, []);
+
   useEffect(() => {
     if (!sidebarOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSidebarOpen(false);
+      if (event.key === "Escape") closeSidebar();
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [sidebarOpen]);
+  }, [sidebarOpen, closeSidebar]);
 
   const timezoneLabel = getTimezoneLabel(timeZone);
   const timezoneCity = TIMEZONE_CITIES[timeZone] ?? timeZone;
@@ -453,32 +459,39 @@ export function DerivShell() {
                 {soundOn ? <Volume2 size={22} /> : <VolumeX size={22} />}
               </button>
               <button
+                ref={menuButtonRef}
                 className="menu-button"
                 type="button"
-                aria-label="Abrir menu"
+                aria-label={sidebarOpen ? "Fechar menu" : "Abrir menu"}
+                aria-expanded={sidebarOpen}
+                aria-controls="painel-lateral"
                 onClick={() => setSidebarOpen((open) => !open)}
               >
-                <Menu size={24} />
+                {sidebarOpen ? <X size={24} /> : <Menu size={24} />}
               </button>
             </div>
           </header>
 
           <div
             className={`mobile-overlay ${sidebarOpen ? "show" : ""}`}
-            onClick={() => setSidebarOpen(false)}
+            onClick={closeSidebar}
+            aria-hidden="true"
           />
 
           <div className="main-grid">
-            <aside className={`sidebar ${sidebarOpen ? "open" : ""}`} aria-label="Menu lateral">
+            <aside id="painel-lateral" className={`sidebar ${sidebarOpen ? "open" : ""}`} aria-label="Menu lateral" aria-hidden={!sidebarOpen}>
               <div className="sidebar-section">
-                <span className="section-label">Modo de analise</span>
+                <div className="sidebar-heading">
+                  <span className="section-label">Modo de analise</span>
+                  <button className="sidebar-close" type="button" aria-label="Fechar menu" onClick={closeSidebar}><X size={18} /></button>
+                </div>
                 <div className="mode-toggle" role="tablist" aria-label="Modo de analise">
                   <button
                     className={`mode-option ${mode === "market" ? "active" : ""}`}
                     type="button"
                     role="tab"
                     aria-selected={mode === "market"}
-                    onClick={() => { setMode("market"); setSidebarOpen(false); }}
+                    onClick={() => { setMode("market"); closeSidebar(); }}
                   >
                     <BarChart3 size={16} /> Sinal
                   </button>
@@ -487,7 +500,7 @@ export function DerivShell() {
                     type="button"
                     role="tab"
                     aria-selected={mode === "general"}
-                    onClick={() => { setMode("general"); setSidebarOpen(false); }}
+                    onClick={() => { setMode("general"); closeSidebar(); }}
                   >
                     <Eye size={16} /> Descrição
                   </button>
@@ -611,7 +624,7 @@ export function DerivShell() {
                   </strong>
                   <svg className="sparkline" viewBox="0 0 120 44" role="img" aria-label="Evolucao da precisao">
                     {sparkPoints ? (
-                      <polyline points={sparkPoints} fill="none" stroke="rgba(123,224,109,.78)" strokeWidth="2" />
+                      <polyline points={sparkPoints} fill="none" stroke="rgba(255,113,128,.78)" strokeWidth="2" />
                     ) : (
                       <line x1="2" y1="40" x2="118" y2="40" stroke="rgba(255,255,255,.14)" strokeWidth="2" />
                     )}
@@ -821,7 +834,7 @@ export function DerivShell() {
                           <ul className="reasons">
                             {result.reasons.map((reason) => (
                               <li key={reason}>
-                                <Check size={17} color="#7be06d" />
+                                <Check size={17} color="var(--green)" />
                                 {reason}
                               </li>
                             ))}

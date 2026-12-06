@@ -6,8 +6,8 @@
   </g>
   <defs>
     <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#9bf47a"/>
-      <stop offset="1" stop-color="#34a85c"/>
+      <stop offset="0" stop-color="#ff8b91"/>
+      <stop offset="1" stop-color="#b92337"/>
     </linearGradient>
   </defs>
 </svg>
