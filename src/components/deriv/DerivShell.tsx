@@ -66,15 +66,6 @@ const RISK_LABEL: Record<RiskProfile, string> = {
   aggressive: "Agressivo",
 };
 
-function formatClock(date: Date, use24h: boolean) {
-  return new Intl.DateTimeFormat("pt-BR", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: !use24h,
-  }).format(date);
-}
-
 function getTimezoneLabel(timeZone: string) {
   try {
     const parts = new Intl.DateTimeFormat("pt-BR", {
@@ -103,12 +94,68 @@ function formatTime(at: number): string {
   return new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" }).format(new Date(at));
 }
 
+/** Relogios atualizam apenas os trechos que exibem tempo, nao todo o painel. */
+function useCurrentTime(enabled: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!enabled) return;
+    setNow(Date.now());
+    const interval = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [enabled]);
+  return now;
+}
+
+function ClockWidget({ timeZone, use24h }: { timeZone: string; use24h: boolean }) {
+  const now = useCurrentTime(true);
+  const formatter = useMemo(() => new Intl.DateTimeFormat("pt-BR", {
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: !use24h,
+  }), [use24h]);
+  const timezoneLabel = useMemo(() => getTimezoneLabel(timeZone), [timeZone, Math.floor(now / 3_600_000)]);
+  const timezoneCity = TIMEZONE_CITIES[timeZone] ?? timeZone;
+  return (
+    <div className="time-widget" aria-label="Relogio atual">
+      <span className="time-icon"><Clock3 size={20} /></span>
+      <span>
+        <span className="time-value">{formatter.format(new Date(now))}</span>
+        <span className="time-zone">{timezoneCity} ({timezoneLabel})</span>
+      </span>
+    </div>
+  );
+}
+
+function AutoVisionCountdown({ nextCaptureAt }: { nextCaptureAt: number | null }) {
+  const now = useCurrentTime(nextCaptureAt !== null);
+  return <span>Autoanálise a cada 25s{nextCaptureAt ? ` · próxima em ${Math.max(0, Math.ceil((nextCaptureAt - now) / 1000))}s` : ""}</span>;
+}
+
+function FreshnessBanner({ result, visionConnected, isAnalyzing, onCapture }: {
+  result: AnalyzeResponse;
+  visionConnected: boolean;
+  isAnalyzing: boolean;
+  onCapture: () => void;
+}) {
+  const now = useCurrentTime(result.source === "vision");
+  const age = now - result.capturedAt;
+  const stale = result.source === "vision" && age > (result.maxAgeMs ?? 75000);
+  return (
+    <div className={`freshness-banner ${stale ? "stale" : ""}`}>
+      {result.source === "vision" ? (
+        <>Captura ao vivo há {Math.max(0, Math.floor(age / 1000))}s
+          {stale ? " · Leitura antiga: atualize antes de usar." : " · O mercado pode mudar a qualquer momento."}</>
+      ) : <>Print enviado · Não é possível confirmar a idade real do gráfico.</>}
+      {visionConnected && <button type="button" disabled={isAnalyzing} onClick={onCapture}>Atualizar análise</button>}
+    </div>
+  );
+}
+
 export function DerivShell() {
   const inputRef = useRef<HTMLInputElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewRef = useRef<string | null>(null);
   const analyzingRef = useRef(false);
+  const preparingRef = useRef(false);
   const captureRef = useRef<() => void>(() => {});
   const menuButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -121,7 +168,6 @@ export function DerivShell() {
     const saved = localStorage.getItem("neuryx:risk");
     return saved === "conservative" || saved === "aggressive" ? saved : "moderate";
   });
-  const [now, setNow] = useState(() => new Date());
   const [timeZone, setTimeZone] = useState(
     () => localStorage.getItem("neuryx:timezone") ?? "America/Sao_Paulo",
   );
@@ -177,19 +223,12 @@ export function DerivShell() {
     void fetchStatus().then(setStatus).catch(() => setStatus(null));
   }, []);
 
-  useEffect(() => {
-    const interval = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(interval);
-  }, []);
-
-  useEffect(() => {
-    localStorage.setItem("neuryx:timezone", timeZone);
-    localStorage.setItem("neuryx:24h", String(use24h));
-    localStorage.setItem("neuryx:risk", risk);
-    localStorage.setItem("neuryx:analysis-mode", mode);
-    localStorage.setItem("neuryx:asset", assetName);
-    localStorage.setItem("neuryx:timeframe", timeframe);
-  }, [timeZone, use24h, risk, mode, assetName, timeframe]);
+  useEffect(() => { localStorage.setItem("neuryx:timezone", timeZone); }, [timeZone]);
+  useEffect(() => { localStorage.setItem("neuryx:24h", String(use24h)); }, [use24h]);
+  useEffect(() => { localStorage.setItem("neuryx:risk", risk); }, [risk]);
+  useEffect(() => { localStorage.setItem("neuryx:analysis-mode", mode); }, [mode]);
+  useEffect(() => { localStorage.setItem("neuryx:asset", assetName); }, [assetName]);
+  useEffect(() => { localStorage.setItem("neuryx:timeframe", timeframe); }, [timeframe]);
 
   useEffect(() => {
     return () => {
@@ -207,7 +246,10 @@ export function DerivShell() {
 
   const runAnalysis = useCallback(
     async (prepared: PreparedImage) => {
-      if (analyzingRef.current) return;
+      if (analyzingRef.current) {
+        URL.revokeObjectURL(prepared.previewUrl);
+        return;
+      }
       analyzingRef.current = true;
       setIsAnalyzing(true);
       setError(null);
@@ -253,7 +295,8 @@ export function DerivShell() {
 
   async function handleFiles(files: FileList | null) {
     const file = files?.[0];
-    if (!file || analyzingRef.current) return;
+    if (!file || analyzingRef.current || preparingRef.current) return;
+    preparingRef.current = true;
     try {
       const prepared = await prepareImage(file);
       await runAnalysis(prepared);
@@ -261,6 +304,8 @@ export function DerivShell() {
       setError(err instanceof Error ? err.message : "Nao foi possivel processar a imagem.");
       setAnalysisMessage("Imagem recusada");
       playCue("error");
+    } finally {
+      preparingRef.current = false;
     }
   }
 
@@ -270,15 +315,19 @@ export function DerivShell() {
     void handleFiles(event.dataTransfer.files);
   }
 
-  const captureVision = useCallback(() => {
+  const captureVision = useCallback(async () => {
     const video = videoRef.current;
-    if (!video || analyzingRef.current) return;
-    void captureFrame(video)
-      .then((prepared) => runAnalysis(prepared))
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : "Falha ao capturar o quadro do Vision.");
-        playCue("error");
-      });
+    if (!video || analyzingRef.current || preparingRef.current) return;
+    preparingRef.current = true;
+    try {
+      const prepared = await captureFrame(video);
+      await runAnalysis(prepared);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao capturar o quadro do Vision.");
+      playCue("error");
+    } finally {
+      preparingRef.current = false;
+    }
   }, [runAnalysis]);
 
   useEffect(() => {
@@ -386,8 +435,6 @@ export function DerivShell() {
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [sidebarOpen, closeSidebar]);
 
-  const timezoneLabel = getTimezoneLabel(timeZone);
-  const timezoneCity = TIMEZONE_CITIES[timeZone] ?? timeZone;
   const providersOn = status
     ? [status.providers.google, status.providers.groq, status.providers.openrouter].filter(Boolean).length
     : 0;
@@ -439,15 +486,7 @@ export function DerivShell() {
             </div>
 
             <div className="topbar-actions">
-              <div className="time-widget" aria-label="Relogio atual">
-                <span className="time-icon">
-                  <Clock3 size={20} />
-                </span>
-                <span>
-                  <span className="time-value">{formatClock(now, use24h)}</span>
-                  <span className="time-zone">{timezoneCity} ({timezoneLabel})</span>
-                </span>
-              </div>
+              <ClockWidget timeZone={timeZone} use24h={use24h} />
               <button
                 className={`menu-button sound-toggle ${soundOn ? "on" : "off"}`}
                 type="button"
@@ -728,7 +767,7 @@ export function DerivShell() {
                       </button>
                       <label className="setting-row auto-vision-row">
                         <Zap size={17} />
-                        <span>Autoanálise a cada 25s{nextCaptureAt ? ` · próxima em ${Math.max(0, Math.ceil((nextCaptureAt - now.getTime()) / 1000))}s` : ""}</span>
+                        <AutoVisionCountdown nextCaptureAt={nextCaptureAt} />
                         <input
                           type="checkbox"
                           checked={autoVision}
@@ -789,13 +828,7 @@ export function DerivShell() {
                         </div>
                       </div>
 
-                      <div className={`freshness-banner ${result.source === "vision" && now.getTime() - result.capturedAt > (result.maxAgeMs ?? 75000) ? "stale" : ""}`}>
-                        {result.source === "vision" ? (
-                          <>Captura ao vivo há {Math.max(0, Math.floor((now.getTime() - result.capturedAt) / 1000))}s
-                            {now.getTime() - result.capturedAt > (result.maxAgeMs ?? 75000) ? " · Leitura antiga: atualize antes de usar." : " · O mercado pode mudar a qualquer momento."}</>
-                        ) : <>Print enviado · Não é possível confirmar a idade real do gráfico.</>}
-                        {visionConnected && <button type="button" disabled={isAnalyzing} onClick={captureVision}>Atualizar análise</button>}
-                      </div>
+                      <FreshnessBanner key={result.id} result={result} visionConnected={visionConnected} isAnalyzing={isAnalyzing} onCapture={captureVision} />
                       <p className="confidence-note">Confiança é a estimativa da IA sobre a leitura, não uma probabilidade comprovada de acerto.</p>
 
                       {result.indicators && Object.keys(result.indicators).length > 0 && (
